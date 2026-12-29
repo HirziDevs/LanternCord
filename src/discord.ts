@@ -221,7 +221,18 @@ export async function getMessages(
   return messages as DiscordMessage[];
 }
 
-let webhook: { channelId: string; path: string } | undefined;
+const webhooks = new Map<string, string>();
+const channelPlaces = new Map<string, { channel: string; guild: string }>();
+
+export async function channelPlace(token: string, channelId: string): Promise<{ channel: string; guild: string }> {
+  const cached = channelPlaces.get(channelId);
+  if (cached) return cached;
+  const channel = await apiJson(token, "get", `/channels/${encodeURIComponent(channelId)}`);
+  const guild = await apiJson(token, "get", `/guilds/${encodeURIComponent(channel.guild_id)}`);
+  const place = { channel: String(channel.name), guild: String(guild.name) };
+  channelPlaces.set(channelId, place);
+  return place;
+}
 
 async function apiJson(token: string, method: "get" | "post", path: string, payload?: unknown): Promise<any> {
   const result = await request(token, method, path, payload);
@@ -232,11 +243,17 @@ async function apiJson(token: string, method: "get" | "post", path: string, payl
   return JSON.parse(result.body);
 }
 
-let pendingWebhook: Promise<string> | undefined;
+const pendingWebhooks = new Map<string, Promise<string>>();
 
 export function ensureWebhook(token: string, channelId: string): Promise<string> {
-  if (webhook?.channelId === channelId) return Promise.resolve(webhook.path);
-  return (pendingWebhook ??= createWebhook(token, channelId).finally(() => { pendingWebhook = undefined; }));
+  const cached = webhooks.get(channelId);
+  if (cached) return Promise.resolve(cached);
+  let pending = pendingWebhooks.get(channelId);
+  if (!pending) {
+    pending = createWebhook(token, channelId).finally(() => { pendingWebhooks.delete(channelId); });
+    pendingWebhooks.set(channelId, pending);
+  }
+  return pending;
 }
 
 async function createWebhook(token: string, channelId: string): Promise<string> {
@@ -246,8 +263,9 @@ async function createWebhook(token: string, channelId: string): Promise<string> 
   const hooks: any[] = await apiJson(token, "get", route);
   const hook = hooks.find((h) => h.name === name && h.token)
     ?? await apiJson(token, "post", route, { name });
-  webhook = { channelId, path: `/webhooks/${hook.id}/${hook.token}` };
-  return webhook.path;
+  const path = `/webhooks/${hook.id}/${hook.token}`;
+  webhooks.set(channelId, path);
+  return path;
 }
 
 export async function sendAsUser(
@@ -266,7 +284,7 @@ export async function sendAsUser(
   };
   let result = await request(token, "post", await ensureWebhook(token, channelId), payload);
   if (result.status === 404) {
-    webhook = undefined;
+    webhooks.delete(channelId);
     result = await request(token, "post", await ensureWebhook(token, channelId), payload);
   }
   return result.status;

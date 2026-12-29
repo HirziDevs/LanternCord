@@ -15,7 +15,7 @@ import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig }
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -24,10 +24,8 @@ let active = false;
 let pollTask: number | undefined;
 let topicTask: number | undefined;
 let pollPromise: Promise<void> | undefined;
-let lastMessageId: string | undefined;
-let pollChannelId: string | undefined;
-let discordHistoryLoaded = false;
-let lastPollError: string | undefined;
+interface ChannelState { lastId?: string; loaded: boolean; error?: string }
+const channels = new Map<string, ChannelState>();
 
 function escapeDiscordMarkdown(value: string): string {
   return value.replace(/([\\*_~`|>\[\]()])/g, "\\$1");
@@ -141,15 +139,28 @@ async function dispatchMessage(
   name: MessageEventName,
   values: Record<string, string>,
   selectedConfig = config,
+  targets = selectedConfig?.channelIds ?? [],
 ): Promise<void> {
-  if (!selectedConfig?.botToken || !selectedConfig.channelId) return;
+  if (!selectedConfig?.botToken) return;
   const message: EventMessageConfig = selectedConfig.messages[name];
   if (!message.enabled) return;
+  for (const channelId of targets) {
+    await sendToChannel(channelId, name, message, values, selectedConfig);
+  }
+}
+
+async function sendToChannel(
+  channelId: string,
+  name: MessageEventName,
+  message: EventMessageConfig,
+  values: Record<string, string>,
+  selectedConfig: Config,
+): Promise<void> {
   if (name === "minecraft-to-discord" && selectedConfig.useWebhook) {
     try {
       const status = await sendAsUser(
         selectedConfig.botToken,
-        selectedConfig.channelId,
+        channelId,
         values.player,
         values.avatar_url,
         escapeDiscordMarkdown(values.message),
@@ -165,12 +176,12 @@ async function dispatchMessage(
     if (message.container) {
       const container = renderContainer(message.container, (template) => format(template, values));
       if (!container) return;
-      status = await sendContainer(selectedConfig.botToken, selectedConfig.channelId, container);
+      status = await sendContainer(selectedConfig.botToken, channelId, container);
     } else {
       const content = format(message.content, values);
       const embed = renderEmbed(message.embed, values);
       if (!content.trim() && !embed) return;
-      status = await sendMessage(selectedConfig.botToken, selectedConfig.channelId, content, embed);
+      status = await sendMessage(selectedConfig.botToken, channelId, content, embed);
     }
     if (status < 200 || status >= 300) {
       logging.log("warn", `Discord bot returned HTTP ${status}`);
@@ -213,11 +224,20 @@ function validMessage(message: DiscordMessage): boolean {
 
 async function pollDiscord(server: Server): Promise<void> {
   const selectedConfig = config;
-  if (!active || !selectedConfig?.botToken || !selectedConfig.channelId) return;
-  try {
-    const messages = await getMessages(selectedConfig.botToken, selectedConfig.channelId, lastMessageId);
+  if (!active || !selectedConfig?.botToken) return;
+  for (const channelId of selectedConfig.channelIds) {
     if (!active || config !== selectedConfig) return;
-    lastPollError = undefined;
+    await pollChannel(server, selectedConfig, channelId);
+  }
+}
+
+async function pollChannel(server: Server, selectedConfig: Config, channelId: string): Promise<void> {
+  const state = channels.get(channelId) ?? { loaded: false };
+  channels.set(channelId, state);
+  try {
+    const messages = await getMessages(selectedConfig.botToken, channelId, state.lastId);
+    if (!active || config !== selectedConfig) return;
+    state.error = undefined;
     const ordered = messages.filter(validMessage).sort((left, right) => {
       const leftId = BigInt(left.id);
       const rightId = BigInt(right.id);
@@ -226,16 +246,16 @@ async function pollDiscord(server: Server): Promise<void> {
       return 0;
     });
 
-    if (!discordHistoryLoaded) {
-      discordHistoryLoaded = true;
-      if (ordered.length) lastMessageId = ordered[ordered.length - 1].id;
+    if (!state.loaded) {
+      state.loaded = true;
+      if (ordered.length) state.lastId = ordered[ordered.length - 1].id;
       return;
     }
 
     for (const message of ordered) {
       if (!active || config !== selectedConfig) return;
-      if (lastMessageId !== undefined && BigInt(message.id) <= BigInt(lastMessageId)) continue;
-      lastMessageId = message.id;
+      if (state.lastId !== undefined && BigInt(message.id) <= BigInt(state.lastId)) continue;
+      state.lastId = message.id;
       if (message.author.bot || message.webhook_id || !message.content.trim()) continue;
 
       const username = sanitizeDiscordName(message.author.username);
@@ -250,8 +270,8 @@ async function pollDiscord(server: Server): Promise<void> {
       const command = content.toLowerCase();
       if (command === "!players") {
         if (selectedConfig.messages.players.enabled) {
-          if (allow("players", PLAYERS_COOLDOWN_SECONDS)) {
-            await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig);
+          if (allow(`players:${channelId}`, PLAYERS_COOLDOWN_SECONDS)) {
+            await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig, [channelId]);
           }
           continue;
         }
@@ -259,9 +279,19 @@ async function pollDiscord(server: Server): Promise<void> {
 
       const eventMessage = selectedConfig.messages["discord-to-minecraft"];
       if (!eventMessage.enabled) continue;
+      let place = { channel: channelId, guild: "Discord" };
+      if (/\{(channel|guild)\}/.test(eventMessage.content)) {
+        try {
+          place = await channelPlace(selectedConfig.botToken, channelId);
+        } catch (e) {
+          logging.log("debug", `Could not read the channel or server name: ${String(e)}`);
+        }
+      }
       // Not format(): Discord Markdown escaping does not belong in-game.
       const inGame: Record<string, string> = {
         ...values,
+        channel: minecraftSafe(place.channel),
+        guild: minecraftSafe(place.guild),
         message: minecraftSafe(content),
         username: minecraftSafe(username),
         nickname: minecraftSafe(nickname),
@@ -279,8 +309,8 @@ async function pollDiscord(server: Server): Promise<void> {
     }
   } catch (e) {
     const message = String(e);
-    if (message !== lastPollError) { logging.log("error", `Discord message polling failed: ${message}`); }
-    lastPollError = message;
+    if (message !== state.error) { logging.log("error", `Discord polling failed for channel ${channelId}: ${message}`); }
+    state.error = message;
   }
 }
 
@@ -320,21 +350,18 @@ class LanternCord extends Plugin {
     const inFlight = pollPromise;
     if (inFlight) await inFlight;
 
-    if (pollChannelId !== nextConfig.channelId) {
-      lastMessageId = undefined;
-      discordHistoryLoaded = false;
-    }
-    pollChannelId = nextConfig.channelId || undefined;
+    channels.clear();
     config = nextConfig;
-    lastPollError = undefined;
 
-    if (!nextConfig.botToken || !nextConfig.channelId) return;
+    if (!nextConfig.botToken || !nextConfig.channelIds.length) return;
     active = true;
     if (nextConfig.useWebhook) {
-      try {
-        await ensureWebhook(nextConfig.botToken, nextConfig.channelId);
-      } catch (e) {
-        logging.log("warn", `Could not set up the Discord webhook: ${String(e)}`);
+      for (const channelId of nextConfig.channelIds) {
+        try {
+          await ensureWebhook(nextConfig.botToken, channelId);
+        } catch (e) {
+          logging.log("warn", `Could not set up the webhook for channel ${channelId}: ${String(e)}`);
+        }
       }
     }
     pollTask = this.scheduleRepeatingTask(1, 200, pollAndTrack);

@@ -55,8 +55,12 @@ function render(server: Server, config: Config): string {
 }
 
 async function send(config: Config, text: string): Promise<void> {
+  for (const channelId of config.channelIds) await sendTo(config, channelId, text);
+}
+
+async function sendTo(config: Config, channelId: string, text: string): Promise<void> {
   try {
-    const status = await setChannelTopic(config.botToken, config.channelId, text);
+    const status = await setChannelTopic(config.botToken, channelId, text);
     if (status === 429) logging.log("warn", "Discord rate limited the topic update (2 per 10 minutes)");
     else if (status === 403) logging.log("warn", "Cannot edit the channel topic: the bot needs Manage Channels");
     else if (status < 200 || status >= 300) logging.log("warn", `Channel topic update returned HTTP ${status}`);

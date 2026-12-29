@@ -33,6 +33,10 @@ bot-token: ""
 # In Discord: Settings > Advanced > enable Developer Mode,
 # then right-click the channel > Copy Channel ID.
 # Keep the quotes, or the long number loses precision.
+# One ID, or up to 5 as a list:
+# channel-id:
+#   - "123456789012345678"
+#   - "234567890123456789"
 channel-id: ""
 
 # --- Updates --------------------------------------
@@ -98,7 +102,7 @@ export type MessagesConfig = Record<MessageEventName, EventMessageConfig>;
 
 export interface Config {
   botToken: string;
-  channelId: string;
+  channelIds: string[];
   useWebhook: boolean;
   checkUpdates: boolean;
   channelTopic: { enabled: boolean; intervalSeconds: number; offlineText: string; text: string };
@@ -275,7 +279,7 @@ advancement:
     color: "#f1c40f"
 
 # Discord chat shown in-game. Text only, no embed.
-# Placeholders: {username} {nickname} {message}
+# Placeholders: {guild} {channel} {username} {nickname} {message}
 # Color codes use &, for example &9 (blue), &7 (gray), &f (white).
 discord-to-minecraft:
   enabled: true
@@ -491,6 +495,17 @@ function parseMessages(value: unknown): MessagesConfig {
 
 const DEFAULT_TOPIC = "Online Players: {online}/{max}\nUptime: {uptime}\nTPS: {tps}";
 
+function parseChannelIds(value: unknown): string[] {
+  const list = Array.isArray(value) ? value : [value ?? ""];
+  const ids = list.map((entry) => {
+    if (typeof entry !== "string") throw new Error('config.yml.channel-id values must be quoted, like "123456789012345678"');
+    return entry.trim();
+  }).filter(Boolean);
+  const unique = [...new Set(ids)];
+  if (unique.length > 5) throw new Error("config.yml.channel-id supports up to 5 channels");
+  return unique;
+}
+
 function parseTopic(value: unknown): Config["channelTopic"] {
   const raw: any = value ? requireRecord(value, "config.yml.channel-topic") : {};
   const interval = Number(raw["interval-seconds"] ?? 360);
@@ -507,7 +522,7 @@ export async function loadConfig(): Promise<Config> {
   const rawConfig = await readOrCreateConfig(dir);
   validateConfigVersion(rawConfig);
   const botToken = stringField(rawConfig, "bot-token", "", "config.yml").trim();
-  const channelId = stringField(rawConfig, "channel-id", "", "config.yml").trim();
+  const channelIds = parseChannelIds(rawConfig["channel-id"]);
   const useWebhook = rawConfig["use-webhook"] ?? false;
   if (typeof useWebhook !== "boolean") throw new Error("config.yml.use-webhook must be true or false");
   const checkUpdates = rawConfig["check-updates"] ?? true;
@@ -523,7 +538,7 @@ export async function loadConfig(): Promise<Config> {
   const parsedMessages: unknown = parse(messagesText);
   return {
     botToken,
-    channelId,
+    channelIds,
     useWebhook,
     checkUpdates,
     channelTopic,
