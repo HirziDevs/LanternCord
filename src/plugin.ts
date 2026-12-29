@@ -13,7 +13,7 @@ import * as logging from "pumpkin:plugin/logging@0.2.1";
 import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
 import { advancementIcon } from "./icons";
-import { DiscordEmbed, DiscordMessage, getMessages, sendMessage } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendMessage } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -110,6 +110,21 @@ async function dispatchMessage(
   if (!selectedConfig?.botToken || !selectedConfig.channelId) return;
   const message: EventMessageConfig = selectedConfig.messages[name];
   if (!message.enabled) return;
+  if (name === "minecraft-to-discord" && selectedConfig.useWebhook) {
+    try {
+      const status = await sendAsUser(
+        selectedConfig.botToken,
+        selectedConfig.channelId,
+        values.player,
+        values.avatar_url,
+        values.message,
+      );
+      if (status >= 200 && status < 300) return;
+      logging.log("warn", `Discord webhook returned HTTP ${status}, sending as the bot instead`);
+    } catch (e) {
+      logging.log("warn", `Discord webhook failed, sending as the bot instead: ${String(e)}`);
+    }
+  }
   try {
     const content = format(message.content, values);
     const embed = renderEmbed(message.embed, values);
@@ -256,6 +271,13 @@ class LanternCord extends Plugin {
 
     if (!nextConfig.botToken || !nextConfig.channelId) return;
     active = true;
+    if (nextConfig.useWebhook) {
+      try {
+        await ensureWebhook(nextConfig.botToken, nextConfig.channelId);
+      } catch (e) {
+        logging.log("warn", `Could not set up the Discord webhook: ${String(e)}`);
+      }
+    }
     pollTask = this.scheduleRepeatingTask(1, 200, pollAndTrack);
   }
 

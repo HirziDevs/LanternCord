@@ -19,6 +19,7 @@ config-version: ${CONFIG_VERSION}
 # 3. On the same page, enable "Message Content Intent".
 # 4. Invite the bot with: View Channel, Send Messages,
 #    Embed Links, Read Message History.
+#    For use-webhook also: Manage Webhooks.
 #
 # Keep the token secret. If it leaks, reset it in the Developer Portal.
 bot-token: ""
@@ -28,6 +29,12 @@ bot-token: ""
 # then right-click the channel > Copy Channel ID.
 # Keep the quotes, or the long number loses precision.
 channel-id: ""
+
+# --- Webhook (optional) ---------------------------
+# true: in-game chat appears under each player's name and skin,
+# like a normal Discord user. The bot creates the webhook itself
+# and needs the Manage Webhooks permission.
+use-webhook: false
 `;
 
 export const MESSAGE_EVENTS = [
@@ -64,6 +71,7 @@ export type MessagesConfig = Record<MessageEventName, EventMessageConfig>;
 export interface Config {
   botToken: string;
   channelId: string;
+  useWebhook: boolean;
   messages: MessagesConfig;
 }
 
@@ -388,6 +396,8 @@ export async function loadConfig(): Promise<Config> {
   validateConfigVersion(rawConfig);
   const botToken = stringField(rawConfig, "bot-token", "", "config.yml").trim();
   const channelId = stringField(rawConfig, "channel-id", "", "config.yml").trim();
+  const useWebhook = rawConfig["use-webhook"] ?? false;
+  if (typeof useWebhook !== "boolean") throw new Error("config.yml.use-webhook must be true or false");
   let messagesText = await readFile(dir, "messages.yml");
 
   if (messagesText === undefined) {
@@ -399,6 +409,7 @@ export async function loadConfig(): Promise<Config> {
   return {
     botToken,
     channelId,
+    useWebhook,
     messages: parseMessages(parsedMessages),
   };
 }

@@ -210,3 +210,48 @@ export async function getMessages(
   if (!Array.isArray(messages)) throw new Error("Discord returned an invalid messages response");
   return messages as DiscordMessage[];
 }
+
+let webhook: { channelId: string; path: string } | undefined;
+
+async function apiJson(token: string, method: "get" | "post", path: string, payload?: unknown): Promise<any> {
+  const result = await request(token, method, path, payload);
+  if (result.status < 200 || result.status >= 300) {
+    const hint = result.status === 403 ? " (does the bot have Manage Webhooks?)" : "";
+    throw new Error(`Discord API returned HTTP ${result.status}${hint}`);
+  }
+  return JSON.parse(result.body);
+}
+
+export async function ensureWebhook(token: string, channelId: string): Promise<string> {
+  if (webhook?.channelId === channelId) return webhook.path;
+  const bot = await apiJson(token, "get", "/users/@me");
+  const name = `LanternCord ${bot.id}`;
+  const route = `/channels/${encodeURIComponent(channelId)}/webhooks`;
+  const hooks: any[] = await apiJson(token, "get", route);
+  const hook = hooks.find((h) => h.name === name && h.token)
+    ?? await apiJson(token, "post", route, { name });
+  webhook = { channelId, path: `/webhooks/${hook.id}/${hook.token}` };
+  return webhook.path;
+}
+
+export async function sendAsUser(
+  token: string,
+  channelId: string,
+  username: string,
+  avatarUrl: string,
+  content: string,
+): Promise<number> {
+  const safeName = truncate(username.replace(/discord/gi, "disc0rd").replace(/clyde/gi, "clyd3"), 80);
+  const payload = {
+    username: safeName,
+    avatar_url: avatarUrl,
+    content: truncate(content, 2000),
+    allowed_mentions: { parse: [] },
+  };
+  let result = await request(token, "post", await ensureWebhook(token, channelId), payload);
+  if (result.status === 404) {
+    webhook = undefined;
+    result = await request(token, "post", await ensureWebhook(token, channelId), payload);
+  }
+  return result.status;
+}
