@@ -1,6 +1,8 @@
 // @ts-ignore -- provided by the WASI runtime
 import { getDirectories } from "wasi:filesystem/preopens@0.3.0";
-import { parse } from "yaml";
+import { load } from "js-yaml";
+
+const parse = (text: string): unknown => load(text) ?? null;
 import * as logging from "pumpkin:plugin/logging@0.2.1";
 
 const CONFIG_VERSION = 1;
