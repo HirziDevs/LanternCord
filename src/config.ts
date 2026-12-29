@@ -35,6 +35,11 @@ bot-token: ""
 # Keep the quotes, or the long number loses precision.
 channel-id: ""
 
+# --- Updates --------------------------------------
+# true: check GitHub at startup and log a warning if the latest
+# release differs from this version. Nothing is downloaded.
+check-updates: true
+
 # --- Webhook (optional) ---------------------------
 # true: in-game chat appears under each player's name and skin,
 # like a normal Discord user. The bot creates the webhook itself
@@ -95,6 +100,7 @@ export interface Config {
   botToken: string;
   channelId: string;
   useWebhook: boolean;
+  checkUpdates: boolean;
   channelTopic: { enabled: boolean; intervalSeconds: number; offlineText: string; text: string };
   messages: MessagesConfig;
 }
@@ -504,6 +510,8 @@ export async function loadConfig(): Promise<Config> {
   const channelId = stringField(rawConfig, "channel-id", "", "config.yml").trim();
   const useWebhook = rawConfig["use-webhook"] ?? false;
   if (typeof useWebhook !== "boolean") throw new Error("config.yml.use-webhook must be true or false");
+  const checkUpdates = rawConfig["check-updates"] ?? true;
+  if (typeof checkUpdates !== "boolean") throw new Error("config.yml.check-updates must be true or false");
   const channelTopic = parseTopic(rawConfig["channel-topic"]);
   let messagesText = await readFile(dir, "messages.yml");
 
@@ -517,6 +525,7 @@ export async function loadConfig(): Promise<Config> {
     botToken,
     channelId,
     useWebhook,
+    checkUpdates,
     channelTopic,
     messages: parseMessages(parsedMessages),
   };

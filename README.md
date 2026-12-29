@@ -78,6 +78,8 @@ config-version: 1
 bot-token: "YOUR_DISCORD_BOT_TOKEN"
 channel-id: "123456789012345678"
 
+check-updates: true
+
 use-webhook: false
 
 channel-topic:
@@ -91,6 +93,10 @@ channel-topic:
 ```
 
 Set the bot token and quoted channel ID here. Existing files are not overwritten. A missing `config-version` is treated as version 1; newer versions produce a warning. If you are upgrading, add `use-webhook` and `channel-topic` to your existing file to use them.
+
+### Update check
+
+With `check-updates: true` (the default), LanternCord asks GitHub for the latest release at startup and logs a warning if it differs from the running version. It does not download or install anything.
 
 ### Webhook chat
 

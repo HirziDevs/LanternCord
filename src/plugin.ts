@@ -15,7 +15,7 @@ import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig }
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -124,6 +124,17 @@ function allow(key: string, gap: number): boolean {
   if (time - (lastUse.get(key) ?? 0) < gap) return false;
   lastUse.set(key, time);
   return true;
+}
+
+async function checkForUpdate(): Promise<void> {
+  try {
+    const latest = await latestRelease();
+    if (latest !== packageMetadata.version) {
+      logging.log("warn", `New LanternCord version ${latest} is available! You are using ${packageMetadata.version}. Update here: https://github.com/hirzidevs/lanterncord/releases/latest`);
+    }
+  } catch (e) {
+    logging.log("debug", `Update check failed: ${String(e)}`);
+  }
 }
 
 async function dispatchMessage(
@@ -395,6 +406,7 @@ class LanternCord extends Plugin {
     try {
       const nextConfig = await loadConfig();
       await this.applyConfig(nextConfig);
+      if (nextConfig.checkUpdates) await checkForUpdate();
       if (active) {
         await dispatchMessage("start", serverValues(ctx.getServer()));
       } else {

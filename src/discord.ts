@@ -277,3 +277,24 @@ export async function setChannelTopic(token: string, channelId: string, topic: s
   const result = await request(token, "patch", path, { topic: truncate(topic, 1024) });
   return result.status;
 }
+
+export async function latestRelease(): Promise<string> {
+  const headers = Fields.fromList([
+    ["user-agent", encodeUtf8(USER_AGENT)], // GitHub rejects requests without one
+    ["accept", encodeUtf8("application/vnd.github+json")],
+  ]);
+  const [req] = Request.new(headers, undefined, Promise.resolve({ tag: "ok", val: null }), undefined);
+  req.setMethod({ tag: "get" });
+  req.setScheme({ tag: "HTTPS" });
+  req.setAuthority("api.github.com");
+  req.setPathWithQuery("/repos/hirzidevs/lanterncord/releases/latest");
+
+  const response = await send(req);
+  const status = response.getStatusCode();
+  const [stream, done] = Response.consumeBody(response, Promise.resolve({ tag: "ok", val: null }));
+  const bytes: number[] = [];
+  for await (const chunk of stream) for (const byte of chunk) bytes.push(byte);
+  await done.read();
+  if (status !== 200) throw new Error(`GitHub returned HTTP ${status}`);
+  return String(JSON.parse(decodeUtf8(bytes)).tag_name).replace(/^v/, "");
+}
