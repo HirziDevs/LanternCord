@@ -232,8 +232,14 @@ async function apiJson(token: string, method: "get" | "post", path: string, payl
   return JSON.parse(result.body);
 }
 
-export async function ensureWebhook(token: string, channelId: string): Promise<string> {
-  if (webhook?.channelId === channelId) return webhook.path;
+let pendingWebhook: Promise<string> | undefined;
+
+export function ensureWebhook(token: string, channelId: string): Promise<string> {
+  if (webhook?.channelId === channelId) return Promise.resolve(webhook.path);
+  return (pendingWebhook ??= createWebhook(token, channelId).finally(() => { pendingWebhook = undefined; }));
+}
+
+async function createWebhook(token: string, channelId: string): Promise<string> {
   const bot = await apiJson(token, "get", "/users/@me");
   const name = `LanternCord ${bot.id}`;
   const route = `/channels/${encodeURIComponent(channelId)}/webhooks`;

@@ -111,6 +111,21 @@ function playerList(server: Server): string {
   return names.sort((left, right) => left.localeCompare(right)).join("\n");
 }
 
+function minecraftSafe(value: string): string {
+  return Array.from(value.replace(/§/g, "").replace(/&/g, "＆")).slice(0, 256).join("");
+}
+
+const CHAT_COOLDOWN_SECONDS = 2;
+const PLAYERS_COOLDOWN_SECONDS = 30;
+const lastUse = new Map<string, number>();
+
+function allow(key: string, gap: number): boolean {
+  const time = Number(systemClockNow().seconds);
+  if (time - (lastUse.get(key) ?? 0) < gap) return false;
+  lastUse.set(key, time);
+  return true;
+}
+
 async function dispatchMessage(
   name: MessageEventName,
   values: Record<string, string>,
@@ -126,7 +141,7 @@ async function dispatchMessage(
         selectedConfig.channelId,
         values.player,
         values.avatar_url,
-        values.message,
+        escapeDiscordMarkdown(values.message),
       );
       if (status >= 200 && status < 300) return;
       logging.log("warn", `Discord webhook returned HTTP ${status}, sending as the bot instead`);
@@ -224,14 +239,24 @@ async function pollDiscord(server: Server): Promise<void> {
       const command = content.toLowerCase();
       if (command === "/players" || command === "!players") {
         if (selectedConfig.messages.players.enabled) {
-          await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig);
+          if (allow("players", PLAYERS_COOLDOWN_SECONDS)) {
+            await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig);
+          }
           continue;
         }
       }
 
       const eventMessage = selectedConfig.messages["discord-to-minecraft"];
       if (!eventMessage.enabled) continue;
-      const rendered = format(eventMessage.content, values);
+      // Not format(): Discord Markdown escaping does not belong in-game.
+      const inGame: Record<string, string> = {
+        ...values,
+        message: minecraftSafe(content),
+        username: minecraftSafe(username),
+        nickname: minecraftSafe(nickname),
+      };
+      const rendered = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) =>
+        Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all);
       if (rendered.trim()) {
         for (const player of server.getAllPlayers()) {
           player.sendSystemMessage(
@@ -327,6 +352,7 @@ class LanternCord extends Plugin {
     on("player-chat", async (server, event) => {
       const { player, message, cancelled } = event.getPlayerChat();
       if (cancelled) return;
+      if (!allow(`chat:${uuidToString(player.getId())}`, CHAT_COOLDOWN_SECONDS)) return;
       await dispatchMessage("minecraft-to-discord", { ...playerValues(server, player), message });
     });
 
