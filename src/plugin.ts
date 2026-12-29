@@ -104,6 +104,12 @@ function renderEmbed(
   return rendered;
 }
 
+function playerList(server: Server): string {
+  const names = server.getAllPlayers().map((player) => escapeDiscordMarkdown(player.getName()));
+  if (!names.length) return "No players online.";
+  return names.sort((left, right) => left.localeCompare(right)).join("\n");
+}
+
 async function dispatchMessage(
   name: MessageEventName,
   values: Record<string, string>,
@@ -212,6 +218,14 @@ async function pollDiscord(server: Server): Promise<void> {
         username,
         nickname,
       };
+      const command = content.toLowerCase();
+      if (command === "/players" || command === "!players") {
+        if (selectedConfig.messages.players.enabled) {
+          await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig);
+          continue;
+        }
+      }
+
       const eventMessage = selectedConfig.messages["discord-to-minecraft"];
       if (!eventMessage.enabled) continue;
       const rendered = format(eventMessage.content, values);

@@ -44,7 +44,7 @@ use-webhook: false
 # The bot needs the Manage Channels permission.
 # The first update happens 1 minute after the server starts.
 channel-topic:
-  enabled: true
+  enabled: false
   interval-seconds: 360   # at least 300 (Discord limit)
   offline-text: "Server is offline"
   # Write anything you like: your own words, emoji, order and line breaks.
@@ -65,6 +65,7 @@ export const MESSAGE_EVENTS = [
   "death",
   "advancement",
   "discord-to-minecraft",
+  "players",
 ] as const;
 
 export type MessageEventName = typeof MESSAGE_EVENTS[number];
@@ -155,6 +156,15 @@ const DEFAULT_MESSAGES: MessagesConfig = {
   "discord-to-minecraft": {
     enabled: true,
     content: "&8[&9Discord&8] &f{nickname}: &7{message}",
+  },
+  players: {
+    enabled: true,
+    content: "",
+    embed: {
+      title: "Online players ({online}/{max})",
+      description: "{players}",
+      color: 0x3498db,
+    },
   },
 };
 
@@ -247,6 +257,16 @@ advancement:
 discord-to-minecraft:
   enabled: true
   content: "&8[&9Discord&8] &f{nickname}: &7{message}"
+
+# Reply to /players or !players typed in the Discord channel.
+# Placeholders: {players} {online} {max}
+players:
+  enabled: true
+  content: ""
+  embed:
+    title: "Online players ({online}/{max})"
+    description: "{players}"
+    color: "#3498db"
 `;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
