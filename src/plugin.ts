@@ -12,9 +12,10 @@ import { now as systemClockNow } from "wasi:clocks/system-clock@0.3.0";
 import * as logging from "pumpkin:plugin/logging@0.2.1";
 import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
+import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendMessage } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -134,15 +135,17 @@ async function dispatchMessage(
     }
   }
   try {
-    const content = format(message.content, values);
-    const embed = renderEmbed(message.embed, values);
-    if (!content.trim() && !embed) return;
-    const status = await sendMessage(
-      selectedConfig.botToken,
-      selectedConfig.channelId,
-      content,
-      embed,
-    );
+    let status: number;
+    if (message.container) {
+      const container = renderContainer(message.container, (template) => format(template, values));
+      if (!container) return;
+      status = await sendContainer(selectedConfig.botToken, selectedConfig.channelId, container);
+    } else {
+      const content = format(message.content, values);
+      const embed = renderEmbed(message.embed, values);
+      if (!content.trim() && !embed) return;
+      status = await sendMessage(selectedConfig.botToken, selectedConfig.channelId, content, embed);
+    }
     if (status < 200 || status >= 300) {
       logging.log("warn", `Discord bot returned HTTP ${status}`);
     }

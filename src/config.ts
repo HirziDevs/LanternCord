@@ -3,6 +3,7 @@ import { getDirectories } from "wasi:filesystem/preopens@0.3.0";
 import { load } from "js-yaml";
 
 const parse = (text: string): unknown => load(text) ?? null;
+import { ContainerConfig, ContainerItem } from "./container";
 import * as logging from "pumpkin:plugin/logging@0.2.1";
 
 const CONFIG_VERSION = 1;
@@ -84,6 +85,7 @@ export interface EventMessageConfig {
   enabled: boolean;
   content: string;
   embed?: EmbedConfig;
+  container?: ContainerConfig;
 }
 
 export type MessagesConfig = Record<MessageEventName, EventMessageConfig>;
@@ -185,6 +187,20 @@ const DEFAULT_MESSAGES_YAML = `# ===============================================
 # Plain text instead of an embed: set "embed: null" and fill in "content".
 # If you delete the whole "embed" section, the default embed comes back,
 # and any "content" becomes its description.
+
+# Components V2: add "container" to any message sent to Discord (not
+# discord-to-minecraft). It replaces "content" and "embed". One per message.
+#
+# join:
+#   enabled: true
+#   container:
+#     color: "#2ecc71"
+#     components:
+#       - text: "**{player}** joined the server"
+#         thumbnail: "{avatar_url}"
+#       - separator: true
+#       - text: "-# {online}/{max} online"
+#       # - image: "https://example.com/banner.png"
 
 # Sent when the server starts.
 start:
@@ -401,6 +417,36 @@ function parseEmbed(value: unknown, label: string): EmbedConfig | undefined {
   return embed;
 }
 
+function parseContainer(value: unknown, label: string): ContainerConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (Array.isArray(value)) throw new Error(`${label}: only one container is allowed, not a list`);
+  const raw = requireRecord(value, label);
+  const list = raw.components;
+  if (!Array.isArray(list) || !list.length) throw new Error(`${label}.components must be a non-empty list`);
+
+  const components = list.map((entry, index) => {
+    const itemLabel = `${label}.components[${index}]`;
+    const rawItem = requireRecord(entry, itemLabel);
+    const item: ContainerItem = {};
+    for (const key of ["text", "thumbnail", "image"] as const) {
+      const field = rawItem[key];
+      if (field === undefined) continue;
+      if (typeof field !== "string") throw new Error(`${itemLabel}.${key} must be a string`);
+      item[key] = field;
+    }
+    if (rawItem.separator === true) item.separator = true;
+    const kinds = [item.text, item.image, item.separator].filter((kind) => kind !== undefined);
+    if (kinds.length !== 1) throw new Error(`${itemLabel} needs exactly one of text, image or separator: true`);
+    if (item.thumbnail !== undefined && item.text === undefined) {
+      throw new Error(`${itemLabel}.thumbnail needs text beside it`);
+    }
+    return item;
+  });
+
+  const color = parseColor(raw.color, `${label}.color`);
+  return color === undefined ? { components } : { color, components };
+}
+
 function parseMessages(value: unknown): MessagesConfig {
   const raw = value === null ? {} : requireRecord(value, "messages.yml");
   const messages = {} as MessagesConfig;
@@ -413,6 +459,12 @@ function parseMessages(value: unknown): MessagesConfig {
     if (typeof enabled !== "boolean") throw new Error(`${label}.enabled must be a boolean`);
     let content = stringField(entry, "content", defaults.content, label);
     let embed: EmbedConfig | undefined;
+    const container = parseContainer(entry.container, `${label}.container`);
+    if (container) {
+      // A container replaces both content and embed.
+      messages[name] = { enabled, content: "", container };
+      continue;
+    }
     if (entry.embed === undefined && defaults.embed) {
       embed = {
         ...defaults.embed,

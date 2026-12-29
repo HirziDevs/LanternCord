@@ -192,6 +192,16 @@ export async function sendMessage(
   return result.status;
 }
 
+export async function sendContainer(token: string, channelId: string, container: object): Promise<number> {
+  const path = `/channels/${encodeURIComponent(channelId)}/messages`;
+  const result = await request(token, "post", path, {
+    flags: 1 << 15, // IS_COMPONENTS_V2
+    components: [container],
+    allowed_mentions: { parse: [] },
+  });
+  return result.status;
+}
+
 export async function getMessages(
   token: string,
   channelId: string,
