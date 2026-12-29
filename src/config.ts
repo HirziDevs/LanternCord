@@ -187,20 +187,39 @@ const DEFAULT_MESSAGES_YAML = `# ===============================================
 #  Restart the server to apply changes
 # ==================================================
 #
-# Options for each event:
-#   enabled: true or false
-#   content: plain text message
-#   embed:   title, description, color, thumbnail, footer,
-#            timestamp (true/false), author (name, icon)
+# OPTIONS FOR EACH EVENT
+#   enabled:   true or false
+#   content:   plain text message
+#   embed:     title, description, color, thumbnail, footer,
+#              timestamp (true/false), author (name, icon)
+#   container: Components V2 layout (see below)
 #
 # Colors: "#2ecc71" (keep the quotes) or a number such as 0x2ecc71.
 #
 # Plain text instead of an embed: set "embed: null" and fill in "content".
 # If you delete the whole "embed" section, the default embed comes back,
 # and any "content" becomes its description.
-
-# Components V2: add "container" to any message sent to Discord (not
-# discord-to-minecraft). It replaces "content" and "embed". One per message.
+#
+# PLACEHOLDERS
+#   {online} {max}       Online and maximum players (all events)
+#   {player} {uuid}      Player name and UUID (player events)
+#   {avatar_url}         Player head image (player events)
+#   {message}            Chat text (both chat directions)
+#   {death_message}      death
+#   {advancement} {advancement_id} {advancement_icon}
+#                        advancement
+#   {username}           Discord username (discord-to-minecraft)
+#   {nickname}           Discord display name (discord-to-minecraft)
+#   {role}               Highest role, or "Member" (discord-to-minecraft)
+#   {channel} {guild}    Channel and server name (discord-to-minecraft)
+#   {players}            List of online players (players)
+#
+# COMPONENTS V2
+# Add "container" to any message sent to Discord (not discord-to-minecraft).
+# It replaces "content" and "embed". Only one container per message.
+# Each component is one of: text (thumbnail optional), image, or
+# separator: true. Limits: 40 components, 4000 characters of text.
+# With use-webhook: true, in-game chat ignores the container.
 #
 # join:
 #   enabled: true

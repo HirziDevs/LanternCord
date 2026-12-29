@@ -15,7 +15,7 @@ import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig }
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace, highestRole } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -279,12 +279,20 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
 
       const eventMessage = selectedConfig.messages["discord-to-minecraft"];
       if (!eventMessage.enabled) continue;
-      let place = { channel: channelId, guild: "Discord" };
-      if (/\{(channel|guild)\}/.test(eventMessage.content)) {
+      let place = { channel: channelId, guild: "Discord", guildId: "" };
+      if (/\{(channel|guild|role)\}/.test(eventMessage.content)) {
         try {
           place = await channelPlace(selectedConfig.botToken, channelId);
         } catch (e) {
           logging.log("debug", `Could not read the channel or server name: ${String(e)}`);
+        }
+      }
+      let role = "";
+      if (place.guildId && eventMessage.content.includes("{role}")) {
+        try {
+          role = await highestRole(selectedConfig.botToken, place.guildId, message.author.id);
+        } catch (e) {
+          logging.log("debug", `Could not read the user's role: ${String(e)}`);
         }
       }
       // Not format(): Discord Markdown escaping does not belong in-game.
@@ -292,6 +300,7 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
         ...values,
         channel: minecraftSafe(place.channel),
         guild: minecraftSafe(place.guild),
+        role: minecraftSafe(role || "Member"),
         message: minecraftSafe(content),
         username: minecraftSafe(username),
         nickname: minecraftSafe(nickname),

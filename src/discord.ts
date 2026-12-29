@@ -1,6 +1,8 @@
 // @ts-ignore -- provided by the WASI runtime
 import { send } from "wasi:http/client@0.3.0";
 // @ts-ignore -- provided by the WASI runtime
+import { now } from "wasi:clocks/system-clock@0.3.0";
+// @ts-ignore -- provided by the WASI runtime
 import { Fields, Request, Response } from "wasi:http/types@0.3.0";
 
 const USER_AGENT = "LanternCord/0.2";
@@ -89,7 +91,7 @@ async function request(
 export interface DiscordMessage {
   id: string;
   content: string;
-  author: { username: string; global_name?: string | null; bot?: boolean };
+  author: { id: string; username: string; global_name?: string | null; bot?: boolean };
   member?: { nick?: string | null } | null;
   webhook_id?: string;
 }
@@ -222,14 +224,15 @@ export async function getMessages(
 }
 
 const webhooks = new Map<string, string>();
-const channelPlaces = new Map<string, { channel: string; guild: string }>();
+type Place = { channel: string; guild: string; guildId: string };
+const channelPlaces = new Map<string, Place>();
 
-export async function channelPlace(token: string, channelId: string): Promise<{ channel: string; guild: string }> {
+export async function channelPlace(token: string, channelId: string): Promise<Place> {
   const cached = channelPlaces.get(channelId);
   if (cached) return cached;
   const channel = await apiJson(token, "get", `/channels/${encodeURIComponent(channelId)}`);
   const guild = await apiJson(token, "get", `/guilds/${encodeURIComponent(channel.guild_id)}`);
-  const place = { channel: String(channel.name), guild: String(guild.name) };
+  const place = { channel: String(channel.name), guild: String(guild.name), guildId: String(channel.guild_id) };
   channelPlaces.set(channelId, place);
   return place;
 }
@@ -241,6 +244,28 @@ async function apiJson(token: string, method: "get" | "post", path: string, payl
     throw new Error(`Discord API returned HTTP ${result.status}${hint}`);
   }
   return JSON.parse(result.body);
+}
+
+const ROLE_CACHE_SECONDS = 300;
+const userRoles = new Map<string, { name: string; expires: number }>();
+
+export async function highestRole(token: string, guildId: string, userId: string): Promise<string> {
+  const key = `${guildId}:${userId}`;
+  const time = Number(now().seconds);
+  const cached = userRoles.get(key);
+  if (cached && cached.expires > time) return cached.name;
+
+  const guild = `/guilds/${encodeURIComponent(guildId)}`;
+  const member = await apiJson(token, "get", `${guild}/members/${encodeURIComponent(userId)}`);
+  let name = "";
+  if (member.roles.length) {
+    const roles: { id: string; name: string; position: number }[] = await apiJson(token, "get", `${guild}/roles`);
+    const owned = roles.filter((role) => member.roles.includes(role.id));
+    owned.sort((left, right) => right.position - left.position);
+    name = owned[0]?.name ?? "";
+  }
+  userRoles.set(key, { name, expires: time + ROLE_CACHE_SECONDS });
+  return name;
 }
 
 const pendingWebhooks = new Map<string, Promise<string>>();
@@ -298,7 +323,7 @@ export async function setChannelTopic(token: string, channelId: string, topic: s
 
 export async function latestRelease(): Promise<string> {
   const headers = Fields.fromList([
-    ["user-agent", encodeUtf8(USER_AGENT)], // GitHub rejects requests without one
+    ["user-agent", encodeUtf8(USER_AGENT)],
     ["accept", encodeUtf8("application/vnd.github+json")],
   ]);
   const [req] = Request.new(headers, undefined, Promise.resolve({ tag: "ok", val: null }), undefined);
