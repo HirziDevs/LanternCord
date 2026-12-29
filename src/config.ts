@@ -7,7 +7,7 @@ const CONFIG_VERSION = 1;
 
 export const DEFAULT_CONFIG = `# ==================================================
 #  Lanterncord - config.yml
-#  Apply changes with: /lanterncord reload
+#  Restart the server to apply changes
 # ==================================================
 
 # Used internally for upgrades. Do not change.
@@ -132,7 +132,7 @@ const DEFAULT_MESSAGES: MessagesConfig = {
 // Written to messages.yml on first run. Keep it in sync with DEFAULT_MESSAGES.
 const DEFAULT_MESSAGES_YAML = `# ==================================================
 #  Lanterncord - messages.yml
-#  Apply changes with: /lanterncord reload
+#  Restart the server to apply changes
 # ==================================================
 #
 # Options for each event:
@@ -187,7 +187,7 @@ leave:
 # Placeholders: {player} {uuid} {message} {avatar_url}
 minecraft-to-discord:
   enabled: true
-  content: "{player}: {message}"
+  content: "**{player}**: {message}"
 
 # Placeholders: {player} {uuid} {avatar_url} {death_message}
 death:

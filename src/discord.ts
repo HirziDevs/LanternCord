@@ -3,8 +3,6 @@ import { send } from "wasi:http/client@0.3.0";
 // @ts-ignore -- provided by the WASI runtime
 import { Fields, Request, Response } from "wasi:http/types@0.3.0";
 
-declare const wit: any;
-
 const USER_AGENT = "LanternCord/0.2";
 
 function encodeUtf8(value: string): Uint8Array {
@@ -41,18 +39,6 @@ function decodeUtf8(bytes: number[]): string {
   return decodeURIComponent(encoded);
 }
 
-function futureType(prefix: string): any {
-  const typeName = Object.keys(wit.Future.types).find((key) => {
-    const isMatchingPrefix = key.startsWith(prefix);
-    const isOptionResult = key.startsWith("RESULT_OPTION_");
-    return isMatchingPrefix && (prefix !== "RESULT_" || !isOptionResult);
-  });
-  if (!typeName) {
-    throw new Error(`Missing WASI future type ${prefix}`);
-  }
-  return wit.Future(wit.Future[typeName]);
-}
-
 async function request(
   token: string,
   method: "get" | "post",
@@ -70,11 +56,10 @@ async function request(
   }
 
   const headers = Fields.fromList(requestHeaders);
-  const requestTrailers = futureType("RESULT_OPTION_");
   const [request] = Request.new(
     headers,
     requestBody ? [requestBody] : undefined,
-    requestTrailers.readable,
+    Promise.resolve({ tag: "ok", val: null }),
     undefined,
   );
   request.setMethod({ tag: method });
@@ -82,21 +67,22 @@ async function request(
   request.setAuthority("discord.com");
   request.setPathWithQuery(`/api/v10${path}`);
 
-  const writingTrailers = requestTrailers.writable.write({ tag: "ok", val: undefined });
   const response = await send(request);
   const status = response.getStatusCode();
-  const responseCompletion = futureType("RESULT_");
-  const [bodyStream, bodyCompletion] = Response.consumeBody(response, responseCompletion.readable);
-  const resolvingResponse = responseCompletion.writable.write({ tag: "ok", val: undefined });
+  const [bodyStream, bodyCompletion] = Response.consumeBody(
+    response,
+    Promise.resolve({ tag: "ok", val: null }),
+  );
   const bytes: number[] = [];
   for await (const chunk of bodyStream) {
     for (const byte of chunk) {
       bytes.push(byte);
     }
   }
-  await bodyCompletion.read();
-  await resolvingResponse;
-  await writingTrailers;
+  const bodyResult = await bodyCompletion.read();
+  if (bodyResult.tag === "err") {
+    throw new Error(`Discord response body failed: ${JSON.stringify(bodyResult.val)}`);
+  }
   return { status, body: decodeUtf8(bytes) };
 }
 

@@ -1,9 +1,7 @@
 import { Plugin, registerPlugin } from "@pumpkinmc/pumpkin-api-ts";
 import { PluginMetadata } from "pumpkin:plugin/metadata@0.2.1";
 import { Context } from "pumpkin:plugin/context@0.2.1";
-import { Command, CommandNode, CommandSender } from "pumpkin:plugin/command@0.2.1";
 import { Event, EventType } from "pumpkin:plugin/event@0.2.1";
-import { Permission } from "pumpkin:plugin/permission@0.2.1";
 import { Player } from "pumpkin:plugin/player@0.2.1";
 import { Server } from "pumpkin:plugin/server@0.2.1";
 import { TextComponent } from "pumpkin:plugin/text@0.2.1";
@@ -16,7 +14,6 @@ import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
 import { DiscordEmbed, DiscordMessage, getMessages, sendMessage } from "./discord";
 
-const RELOAD_PERMISSION = "lanterncord:command.reload";
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
 let config: Config | undefined;
@@ -201,10 +198,12 @@ async function pollDiscord(server: Server): Promise<void> {
       if (!eventMessage.enabled) continue;
       const rendered = format(eventMessage.content, values);
       if (rendered.trim()) {
-        await server.broadcastMessage(
-          TextComponent.fromLegacyStringWithCode(rendered, "&"),
-          TextComponent.text("[Discord]"),
-        );
+        for (const player of server.getAllPlayers()) {
+          player.sendSystemMessage(
+            TextComponent.fromLegacyStringWithCode(rendered, "&"),
+            false,
+          );
+        }
       }
     }
   } catch (e) {
@@ -235,38 +234,6 @@ class LanternCord extends Plugin {
       dependencies: [],
       permissions: ["http.outbound", "fs.write.data"],
     };
-  }
-
-  private registerReloadCommand(ctx: Context): Promise<void> {
-    const permission: Permission = {
-      node: RELOAD_PERMISSION,
-      description: "Reload LanternCord configuration",
-      default: { tag: "op", val: "two" },
-      children: [],
-    };
-    ctx.registerPermission(permission);
-
-    const command = new Command(["lanterncord", "lc"], "LanternCord commands");
-    command.then(CommandNode.literal("reload"));
-    return this.registerCommand(ctx, command, (sender) => this.reload(sender), RELOAD_PERMISSION);
-  }
-
-  private async reload(sender: CommandSender): Promise<number> {
-    let nextConfig: Config;
-    try {
-      nextConfig = await loadConfig();
-    } catch (e) {
-      sender.sendError(TextComponent.text(`LanternCord reload failed: ${String(e)}`));
-      return 0;
-    }
-
-    await this.applyConfig(nextConfig);
-    if (!nextConfig.botToken || !nextConfig.channelId) {
-      sender.sendMessage(TextComponent.text("LanternCord config reloaded, but Discord is disabled until bot-token and channel-id are set."));
-    } else {
-      sender.sendMessage(TextComponent.text("LanternCord configuration reloaded."));
-    }
-    return 1;
   }
 
   private async applyConfig(nextConfig: Config): Promise<void> {
@@ -346,7 +313,6 @@ class LanternCord extends Plugin {
     config = undefined;
     active = false;
 
-    await this.registerReloadCommand(ctx);
     this.registerEvents(ctx);
 
     try {
@@ -355,7 +321,7 @@ class LanternCord extends Plugin {
       if (active) {
         await dispatchMessage("start", serverValues(ctx.getServer()));
       } else {
-        logging.log("warn", "Set bot-token and channel-id in plugins/data/lanterncord/config.yml, then reload");
+        logging.log("warn", "Set bot-token and channel-id in plugins/data/lanterncord/config.yml, then restart the server");
       }
     } catch (e) {
       logging.log("error", `Could not load LanternCord configuration: ${String(e)}`);
