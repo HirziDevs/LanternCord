@@ -1,0 +1,423 @@
+// @ts-ignore -- provided by the WASI runtime
+import { getDirectories } from "wasi:filesystem/preopens@0.3.0";
+import { parse } from "yaml";
+import * as logging from "pumpkin:plugin/logging@0.2.1";
+
+const CONFIG_VERSION = 1;
+
+export const DEFAULT_CONFIG = `# ==================================================
+#  Lanterncord - config.yml
+#  Apply changes with: /lanterncord reload
+# ==================================================
+
+# Used internally for upgrades. Do not change.
+config-version: ${CONFIG_VERSION}
+
+# --- Discord bot ----------------------------------
+# 1. Create an application at https://discord.com/developers/applications
+# 2. Open "Bot" and copy the token.
+# 3. On the same page, enable "Message Content Intent".
+# 4. Invite the bot with: View Channel, Send Messages,
+#    Embed Links, Read Message History.
+#
+# Keep the token secret. If it leaks, reset it in the Developer Portal.
+bot-token: ""
+
+# --- Channel --------------------------------------
+# In Discord: Settings > Advanced > enable Developer Mode,
+# then right-click the channel > Copy Channel ID.
+# Keep the quotes, or the long number loses precision.
+channel-id: ""
+`;
+
+export const MESSAGE_EVENTS = [
+  "start",
+  "stop",
+  "join",
+  "leave",
+  "minecraft-to-discord",
+  "death",
+  "advancement",
+  "discord-to-minecraft",
+] as const;
+
+export type MessageEventName = typeof MESSAGE_EVENTS[number];
+
+export interface EmbedConfig {
+  title?: string;
+  description?: string;
+  color?: number;
+  author?: { name?: string; icon?: string };
+  thumbnail?: string;
+  footer?: string;
+  timestamp?: boolean;
+}
+
+export interface EventMessageConfig {
+  enabled: boolean;
+  content: string;
+  embed?: EmbedConfig;
+}
+
+export type MessagesConfig = Record<MessageEventName, EventMessageConfig>;
+
+export interface Config {
+  botToken: string;
+  channelId: string;
+  messages: MessagesConfig;
+}
+
+// Fallback values, used when a key is missing from messages.yml.
+const DEFAULT_MESSAGES: MessagesConfig = {
+  start: {
+    enabled: true,
+    content: "",
+    embed: {
+      title: "Server started",
+      color: 0x2ecc71,
+    },
+  },
+  stop: {
+    enabled: true,
+    content: "",
+    embed: {
+      title: "Server stopped",
+      color: 0xe74c3c,
+    },
+  },
+  join: {
+    enabled: true,
+    content: "",
+    embed: {
+      author: { name: "{player}", icon: "{avatar_url}" },
+      color: 0x2ecc71,
+    },
+  },
+  leave: {
+    enabled: true,
+    content: "",
+    embed: {
+      author: { name: "{player}", icon: "{avatar_url}" },
+      color: 0xe74c3c,
+    },
+  },
+  "minecraft-to-discord": {
+    enabled: true,
+    content: "{player}: {message}",
+  },
+  death: {
+    enabled: true,
+    content: "",
+    embed: {
+      author: { name: "{player}", icon: "{avatar_url}" },
+      description: "{death_message}",
+      color: 0xe74c3c,
+    },
+  },
+  advancement: {
+    enabled: true,
+    content: "",
+    embed: {
+      author: { name: "{player}", icon: "{avatar_url}" },
+      description: "Earned the advancement **{advancement}**.",
+      color: 0xf1c40f,
+    },
+  },
+  "discord-to-minecraft": {
+    enabled: true,
+    content: "&8[&9Discord&8] &f{nickname}: &7{message}",
+  },
+};
+
+// Written to messages.yml on first run. Keep it in sync with DEFAULT_MESSAGES.
+const DEFAULT_MESSAGES_YAML = `# ==================================================
+#  Lanterncord - messages.yml
+#  Apply changes with: /lanterncord reload
+# ==================================================
+#
+# Options for each event:
+#   enabled: true or false
+#   content: plain text message
+#   embed:   title, description, color, thumbnail, footer,
+#            timestamp (true/false), author (name, icon)
+#
+# Colors: "#2ecc71" (keep the quotes) or a number such as 0x2ecc71.
+#
+# Plain text instead of an embed: set "embed: null" and fill in "content".
+# If you delete the whole "embed" section, the default embed comes back,
+# and any "content" becomes its description.
+
+# Sent when the server starts.
+start:
+  enabled: true
+  content: ""
+  embed:
+    title: "Server started"
+    color: "#2ecc71"
+
+# Sent when the server stops.
+stop:
+  enabled: true
+  content: ""
+  embed:
+    title: "Server stopped"
+    color: "#e74c3c"
+
+# Placeholders: {player} {uuid} {avatar_url} {online} {max}
+join:
+  enabled: true
+  content: ""
+  embed:
+    author:
+      name: "{player} joined the server "
+      icon: "{avatar_url}"
+    color: "#2ecc71"
+
+# Placeholders: {player} {uuid} {avatar_url} {online} {max}
+leave:
+  enabled: true
+  content: ""
+  embed:
+    author:
+      name: "{player} left the server"
+      icon: "{avatar_url}"
+    color: "#e74c3c"
+
+# In-game chat shown in Discord.
+# Placeholders: {player} {uuid} {message} {avatar_url}
+minecraft-to-discord:
+  enabled: true
+  content: "{player}: {message}"
+
+# Placeholders: {player} {uuid} {avatar_url} {death_message}
+death:
+  enabled: true
+  content: ""
+  embed:
+    author:
+      name: "{player}"
+      icon: "{avatar_url}"
+    description: "{death_message}"
+    color: "#e74c3c"
+
+# Placeholders: {player} {uuid} {avatar_url} {advancement} {advancement_id}
+advancement:
+  enabled: true
+  content: ""
+  embed:
+    author:
+      name: "{player}"
+      icon: "{avatar_url}"
+    description: "Earned the advancement **{advancement}**."
+    color: "#f1c40f"
+
+# Discord chat shown in-game. Text only, no embed.
+# Placeholders: {username} {nickname} {message}
+# Color codes use &, for example &9 (blue), &7 (gray), &f (white).
+discord-to-minecraft:
+  enabled: true
+  content: "&8[&9Discord&8] &f{nickname}: &7{message}"
+`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function requireRecord(value: unknown, label: string): Record<string, unknown> {
+  if (!isRecord(value)) throw new Error(`${label} must be a YAML mapping`);
+  return value;
+}
+
+function stringField(
+  record: Record<string, unknown>,
+  key: string,
+  fallback: string,
+  label: string,
+): string {
+  const value = record[key];
+  if (value === undefined) return fallback;
+  if (typeof value !== "string") throw new Error(`${label}.${key} must be a string`);
+  return value;
+}
+
+async function getDataDirectory(): Promise<any> {
+  const dataDirectory = getDirectories().find(
+    ([, path]: [any, string]) => path === "data",
+  );
+  if (!dataDirectory) {
+    throw new Error("no data folder (was fs.write.data allowed?)");
+  }
+  return dataDirectory[0];
+}
+
+async function readFile(dir: any, name: string): Promise<string | undefined> {
+  try {
+    const file = await dir.openAt({}, name, {}, { read: true });
+    const [stream, done] = file.readViaStream(0n);
+    const bytes: number[] = [];
+    for await (const chunk of stream) {
+      for (const byte of chunk) {
+        bytes.push(byte);
+      }
+    }
+    await done.read();
+    return decode(bytes);
+  } catch (e: any) {
+    if (JSON.stringify(e?.payload ?? e).includes("no-entry")) return undefined;
+    throw e;
+  }
+}
+
+async function createFile(dir: any, name: string, content: string): Promise<void> {
+  const file = await dir.openAt({}, name, { create: true, exclusive: true }, { write: true });
+  await file
+    .writeViaStream([encode(content)], 0n)
+    .read();
+}
+
+async function readOrCreateConfig(dir: any): Promise<Record<string, unknown>> {
+  let text = await readFile(dir, "config.yml");
+  if (text === undefined) {
+    await createFile(dir, "config.yml", DEFAULT_CONFIG);
+    text = DEFAULT_CONFIG;
+  }
+  const parsed: unknown = parse(text);
+  if (parsed === null) return {};
+  return requireRecord(parsed, "config.yml");
+}
+
+function validateConfigVersion(config: Record<string, unknown>): void {
+  const version = config["config-version"];
+  if (version === undefined) return;
+  if (typeof version !== "number" || !Number.isInteger(version) || version < 1) {
+    throw new Error("config.yml.config-version must be a positive integer");
+  }
+  if (version > CONFIG_VERSION) {
+    logging.log(
+      "warn",
+      `config.yml uses version ${version}, newer than supported version ` +
+      `${CONFIG_VERSION}; attempting to load known settings`,
+    );
+  }
+}
+
+function parseColor(value: unknown, label: string): number | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 0xffffff) {
+    return value;
+  }
+  if (typeof value === "string" && /^#?[0-9a-fA-F]{6}$/.test(value)) {
+    return parseInt(value.replace(/^#/, ""), 16);
+  }
+  throw new Error(`${label} must be a 24-bit integer or a #RRGGBB color`);
+}
+
+function parseEmbed(value: unknown, label: string): EmbedConfig | undefined {
+  if (value === undefined || value === null) return undefined;
+  const raw = requireRecord(value, label);
+  const embed: EmbedConfig = {};
+  for (const key of ["title", "description", "thumbnail", "footer"] as const) {
+    const field = raw[key];
+    if (field !== undefined) {
+      if (typeof field !== "string") {
+        throw new Error(`${label}.${key} must be a string`);
+      }
+      embed[key] = field;
+    }
+  }
+
+  const color = parseColor(raw.color, `${label}.color`);
+  if (color !== undefined) embed.color = color;
+
+  if (raw.author !== undefined) {
+    const author = requireRecord(raw.author, `${label}.author`);
+    const parsedAuthor: NonNullable<EmbedConfig["author"]> = {};
+    for (const key of ["name", "icon"] as const) {
+      const field = author[key];
+      if (field !== undefined) {
+        if (typeof field !== "string") throw new Error(`${label}.author.${key} must be a string`);
+        parsedAuthor[key] = field;
+      }
+    }
+    embed.author = parsedAuthor;
+  }
+
+  if (raw.timestamp !== undefined) {
+    if (typeof raw.timestamp !== "boolean") {
+      throw new Error(`${label}.timestamp must be a boolean`);
+    }
+    embed.timestamp = raw.timestamp;
+  }
+  return embed;
+}
+
+function parseMessages(value: unknown): MessagesConfig {
+  const raw = value === null ? {} : requireRecord(value, "messages.yml");
+  const messages = {} as MessagesConfig;
+
+  for (const name of MESSAGE_EVENTS) {
+    const label = `messages.yml.${name}`;
+    const entry = raw[name] === undefined ? {} : requireRecord(raw[name], label);
+    const defaults = DEFAULT_MESSAGES[name];
+    const enabled = entry.enabled ?? defaults.enabled;
+    if (typeof enabled !== "boolean") throw new Error(`${label}.enabled must be a boolean`);
+    let content = stringField(entry, "content", defaults.content, label);
+    let embed: EmbedConfig | undefined;
+    if (entry.embed === undefined && defaults.embed) {
+      embed = {
+        ...defaults.embed,
+        author: defaults.embed.author
+          ? { ...defaults.embed.author }
+          : undefined,
+      };
+      if (content.trim()) embed.description = content;
+      content = "";
+    } else {
+      embed = parseEmbed(entry.embed, `${label}.embed`);
+    }
+    messages[name] = embed === undefined ? { enabled, content } : { enabled, content, embed };
+  }
+  return messages;
+}
+
+export async function loadConfig(): Promise<Config> {
+  const dir = await getDataDirectory();
+  const rawConfig = await readOrCreateConfig(dir);
+  validateConfigVersion(rawConfig);
+  const botToken = stringField(rawConfig, "bot-token", "", "config.yml").trim();
+  const channelId = stringField(rawConfig, "channel-id", "", "config.yml").trim();
+  let messagesText = await readFile(dir, "messages.yml");
+
+  if (messagesText === undefined) {
+    messagesText = DEFAULT_MESSAGES_YAML;
+    await createFile(dir, "messages.yml", messagesText);
+  }
+
+  const parsedMessages: unknown = parse(messagesText);
+  return {
+    botToken,
+    channelId,
+    messages: parseMessages(parsedMessages),
+  };
+}
+
+function encode(s: string): Uint8Array {
+  const out: number[] = [];
+  const encoded = encodeURIComponent(s);
+  for (let i = 0; i < encoded.length; i++) {
+    if (encoded[i] === "%") {
+      out.push(parseInt(encoded.slice(i + 1, i + 3), 16));
+      i += 2;
+    } else {
+      out.push(encoded.charCodeAt(i));
+    }
+  }
+  return new Uint8Array(out);
+}
+
+function decode(bytes: number[]): string {
+  const encoded = bytes
+    .map((byte) => "%" + byte.toString(16).padStart(2, "0"))
+    .join("");
+  return decodeURIComponent(encoded);
+}

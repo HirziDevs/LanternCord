@@ -1,0 +1,381 @@
+import { Plugin, registerPlugin } from "@pumpkinmc/pumpkin-api-ts";
+import { PluginMetadata } from "pumpkin:plugin/metadata@0.2.1";
+import { Context } from "pumpkin:plugin/context@0.2.1";
+import { Command, CommandNode, CommandSender } from "pumpkin:plugin/command@0.2.1";
+import { Event, EventType } from "pumpkin:plugin/event@0.2.1";
+import { Permission } from "pumpkin:plugin/permission@0.2.1";
+import { Player } from "pumpkin:plugin/player@0.2.1";
+import { Server } from "pumpkin:plugin/server@0.2.1";
+import { TextComponent } from "pumpkin:plugin/text@0.2.1";
+import { toString as uuidToString } from "pumpkin:plugin/uuid@0.2.1";
+import { cancelTask } from "pumpkin:plugin/scheduler@0.2.1";
+// @ts-ignore -- provided by the WASI runtime
+import { now as systemClockNow } from "wasi:clocks/system-clock@0.3.0";
+import * as logging from "pumpkin:plugin/logging@0.2.1";
+import packageMetadata from "../package.json";
+import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
+import { DiscordEmbed, DiscordMessage, getMessages, sendMessage } from "./discord";
+
+const RELOAD_PERMISSION = "lanterncord:command.reload";
+const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
+
+let config: Config | undefined;
+let active = false;
+let pollTask: number | undefined;
+let pollPromise: Promise<void> | undefined;
+let lastMessageId: string | undefined;
+let pollChannelId: string | undefined;
+let discordHistoryLoaded = false;
+let lastPollError: string | undefined;
+
+function escapeDiscordMarkdown(value: string): string {
+  return value.replace(/([\\*_~`|>\[\]()])/g, "\\$1");
+}
+
+function format(template: string, values: Record<string, string>): string {
+  return template.replace(/\{([a-z_]+)\}/gi, (placeholder, key: string) => {
+    if (!Object.prototype.hasOwnProperty.call(values, key)) {
+      return placeholder;
+    }
+
+    const value = values[key];
+    return ESCAPE_MARKDOWN.has(key) ? escapeDiscordMarkdown(value) : value;
+  });
+}
+
+function serverValues(server: Server): Record<string, string> {
+  return {
+    online: String(server.getPlayerCount()),
+    max: String(server.getMaxPlayers()),
+  };
+}
+
+function playerValues(server: Server, player: Player): Record<string, string> {
+  const uuid = uuidToString(player.getId());
+  return {
+    ...serverValues(server),
+    player: player.getName(),
+    uuid,
+    avatar_url: `https://mc-heads.net/avatar/${uuid}`,
+  };
+}
+
+function renderEmbed(
+  embed: EmbedConfig | undefined,
+  values: Record<string, string>,
+): DiscordEmbed | undefined {
+  if (!embed) return undefined;
+
+  const rendered: DiscordEmbed = {};
+  if (embed.title !== undefined) rendered.title = format(embed.title, values);
+  if (embed.description !== undefined) rendered.description = format(embed.description, values);
+  if (embed.color !== undefined) rendered.color = embed.color;
+  if (embed.author) {
+    const name = embed.author.name === undefined ? "" : format(embed.author.name, values);
+    if (name) {
+      rendered.author = { name };
+      if (embed.author.icon !== undefined) {
+        rendered.author.icon_url = format(embed.author.icon, values);
+      }
+    }
+  }
+  if (embed.thumbnail !== undefined) {
+    rendered.thumbnail = { url: format(embed.thumbnail, values) };
+  }
+  if (embed.footer !== undefined) rendered.footer = { text: format(embed.footer, values) };
+
+  if (embed.timestamp) {
+    const instant = systemClockNow();
+    const milliseconds =
+      Number(instant.seconds) * 1000 +
+      Math.floor(instant.nanoseconds / 1_000_000);
+    rendered.timestamp = new Date(milliseconds).toISOString();
+  }
+
+  const hasDisplayableContent =
+    rendered.title ||
+    rendered.description ||
+    rendered.author ||
+    rendered.thumbnail ||
+    rendered.footer;
+  if (!hasDisplayableContent) {
+    return undefined;
+  }
+  return rendered;
+}
+
+async function dispatchMessage(
+  name: MessageEventName,
+  values: Record<string, string>,
+  selectedConfig = config,
+): Promise<void> {
+  if (!selectedConfig?.botToken || !selectedConfig.channelId) return;
+  const message: EventMessageConfig = selectedConfig.messages[name];
+  if (!message.enabled) return;
+  try {
+    const content = format(message.content, values);
+    const embed = renderEmbed(message.embed, values);
+    if (!content.trim() && !embed) return;
+    const status = await sendMessage(
+      selectedConfig.botToken,
+      selectedConfig.channelId,
+      content,
+      embed,
+    );
+    if (status < 200 || status >= 300) {
+      logging.log("warn", `Discord bot returned HTTP ${status}`);
+    }
+  } catch (e) {
+    logging.log("error", `Discord bot request failed: ${String(e)}`);
+  }
+}
+
+function isReadableDeathMessage(message: string): boolean {
+  return Boolean(message) && !/(?:^|[\s:])(?:death|entity|message)\.[a-z0-9_.]+/i.test(message);
+}
+
+function deathMessageText(playerName: string, componentText: string): string {
+  const text = componentText.replace(/\s+/g, " ").trim();
+  if (!isReadableDeathMessage(text)) return `${playerName} died`;
+  if (text.toLowerCase().includes(playerName.toLowerCase())) return text;
+  return `${playerName} died: ${text}`;
+}
+
+function readableAdvancementName(id: string): string {
+  const path = id.slice(id.indexOf(":") + 1);
+  const tail = path.slice(path.lastIndexOf("/") + 1);
+  return tail.replace(/[_-]+/g, " ").replace(/\b[a-z]/g, (letter) => letter.toUpperCase());
+}
+
+function sanitizeDiscordName(name: string): string {
+  return name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 32);
+}
+
+function validMessage(message: DiscordMessage): boolean {
+  return Boolean(
+    message &&
+    typeof message.id === "string" &&
+    typeof message.content === "string" &&
+    message.author &&
+    typeof message.author.username === "string",
+  );
+}
+
+async function pollDiscord(server: Server): Promise<void> {
+  const selectedConfig = config;
+  if (!active || !selectedConfig?.botToken || !selectedConfig.channelId) return;
+  try {
+    const messages = await getMessages(selectedConfig.botToken, selectedConfig.channelId, lastMessageId);
+    if (!active || config !== selectedConfig) return;
+    lastPollError = undefined;
+    const ordered = messages.filter(validMessage).sort((left, right) => {
+      const leftId = BigInt(left.id);
+      const rightId = BigInt(right.id);
+      if (leftId < rightId) return -1;
+      if (leftId > rightId) return 1;
+      return 0;
+    });
+
+    if (!discordHistoryLoaded) {
+      discordHistoryLoaded = true;
+      if (ordered.length) lastMessageId = ordered[ordered.length - 1].id;
+      return;
+    }
+
+    for (const message of ordered) {
+      if (!active || config !== selectedConfig) return;
+      if (lastMessageId !== undefined && BigInt(message.id) <= BigInt(lastMessageId)) continue;
+      lastMessageId = message.id;
+      if (message.author.bot || message.webhook_id || !message.content.trim()) continue;
+
+      const username = sanitizeDiscordName(message.author.username);
+      const nickname = sanitizeDiscordName(message.member?.nick || message.author.global_name || username);
+      const content = message.content.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      const values = {
+        ...serverValues(server),
+        message: content,
+        username,
+        nickname,
+      };
+      const eventMessage = selectedConfig.messages["discord-to-minecraft"];
+      if (!eventMessage.enabled) continue;
+      const rendered = format(eventMessage.content, values);
+      if (rendered.trim()) {
+        await server.broadcastMessage(
+          TextComponent.fromLegacyStringWithCode(rendered, "&"),
+          TextComponent.text("[Discord]"),
+        );
+      }
+    }
+  } catch (e) {
+    const message = String(e);
+    if (message !== lastPollError) { logging.log("error", `Discord message polling failed: ${message}`); }
+    lastPollError = message;
+  }
+}
+
+async function pollAndTrack(server: Server): Promise<void> {
+  if (pollPromise) return pollPromise;
+  const current = pollDiscord(server);
+  pollPromise = current;
+  try {
+    await current;
+  } finally {
+    if (pollPromise === current) pollPromise = undefined;
+  }
+}
+
+class LanternCord extends Plugin {
+  metadata(): PluginMetadata {
+    return {
+      name: packageMetadata.name,
+      version: packageMetadata.version,
+      authors: ["HirziDevs"],
+      description: packageMetadata.description,
+      dependencies: [],
+      permissions: ["http.outbound", "fs.write.data"],
+    };
+  }
+
+  private registerReloadCommand(ctx: Context): Promise<void> {
+    const permission: Permission = {
+      node: RELOAD_PERMISSION,
+      description: "Reload LanternCord configuration",
+      default: { tag: "op", val: "two" },
+      children: [],
+    };
+    ctx.registerPermission(permission);
+
+    const command = new Command(["lanterncord", "lc"], "LanternCord commands");
+    command.then(CommandNode.literal("reload"));
+    return this.registerCommand(ctx, command, (sender) => this.reload(sender), RELOAD_PERMISSION);
+  }
+
+  private async reload(sender: CommandSender): Promise<number> {
+    let nextConfig: Config;
+    try {
+      nextConfig = await loadConfig();
+    } catch (e) {
+      sender.sendError(TextComponent.text(`LanternCord reload failed: ${String(e)}`));
+      return 0;
+    }
+
+    await this.applyConfig(nextConfig);
+    if (!nextConfig.botToken || !nextConfig.channelId) {
+      sender.sendMessage(TextComponent.text("LanternCord config reloaded, but Discord is disabled until bot-token and channel-id are set."));
+    } else {
+      sender.sendMessage(TextComponent.text("LanternCord configuration reloaded."));
+    }
+    return 1;
+  }
+
+  private async applyConfig(nextConfig: Config): Promise<void> {
+    active = false;
+    if (pollTask !== undefined) {
+      cancelTask(pollTask);
+      pollTask = undefined;
+    }
+    const inFlight = pollPromise;
+    if (inFlight) await inFlight;
+
+    if (pollChannelId !== nextConfig.channelId) {
+      lastMessageId = undefined;
+      discordHistoryLoaded = false;
+    }
+    pollChannelId = nextConfig.channelId || undefined;
+    config = nextConfig;
+    lastPollError = undefined;
+
+    if (!nextConfig.botToken || !nextConfig.channelId) return;
+    active = true;
+    pollTask = this.scheduleRepeatingTask(1, 200, pollAndTrack);
+  }
+
+  private registerEvents(ctx: Context): void {
+    const on = (
+      type: EventType,
+      handler: (server: Server, event: Event) => Promise<void>,
+    ) => this.registerEvent(ctx, type, handler, "normal", false);
+
+    on("player-join", async (server, event) => {
+      const { player } = event.getPlayerJoin();
+      await dispatchMessage("join", playerValues(server, player));
+    });
+
+    on("player-leave", async (server, event) => {
+      const { player } = event.getPlayerLeave();
+      await dispatchMessage("leave", playerValues(server, player));
+    });
+
+    on("player-chat", async (server, event) => {
+      const { player, message, cancelled } = event.getPlayerChat();
+      if (cancelled) return;
+      await dispatchMessage("minecraft-to-discord", { ...playerValues(server, player), message });
+    });
+
+    on("player-death", async (server, event) => {
+      const { player, deathMessage, cancelled } = event.getPlayerDeath();
+      if (cancelled) return;
+      const playerName = player.getName();
+      const values = playerValues(server, player);
+      values.death_message = deathMessageText(playerName, deathMessage.getText());
+      await dispatchMessage("death", values);
+    });
+
+    on("player-advancement-done", async (server, event) => {
+      const { player, advancementId, cancelled } = event.getPlayerAdvancementDone();
+      if (cancelled || advancementId.split(":").pop()?.startsWith("recipes/")) return;
+      const advancementInfo = server.getAdvancement(advancementId);
+      const display = advancementInfo?.display;
+      if (display?.announceToChat === false) return;
+      const titleText = display?.title.getText().trim();
+      const advancement =
+        titleText && !/^advancements\.[a-z0-9_.]+$/i.test(titleText)
+          ? titleText
+          : readableAdvancementName(advancementId);
+      await dispatchMessage("advancement", {
+        ...playerValues(server, player),
+        advancement,
+        advancement_id: advancementId,
+      });
+    });
+  }
+
+  async onLoad(ctx: Context): Promise<void> {
+    await super.onLoad(ctx);
+    config = undefined;
+    active = false;
+
+    await this.registerReloadCommand(ctx);
+    this.registerEvents(ctx);
+
+    try {
+      const nextConfig = await loadConfig();
+      await this.applyConfig(nextConfig);
+      if (active) {
+        await dispatchMessage("start", serverValues(ctx.getServer()));
+      } else {
+        logging.log("warn", "Set bot-token and channel-id in plugins/data/lanterncord/config.yml, then reload");
+      }
+    } catch (e) {
+      logging.log("error", `Could not load LanternCord configuration: ${String(e)}`);
+    }
+    logging.log("info", "LanternCord loaded");
+  }
+
+  async onUnload(ctx: Context): Promise<void> {
+    const wasActive = active;
+    active = false;
+    if (pollTask !== undefined) {
+      cancelTask(pollTask);
+      pollTask = undefined;
+    }
+    const inFlight = pollPromise;
+    if (inFlight) await inFlight;
+    if (wasActive && config) await dispatchMessage("stop", serverValues(ctx.getServer()));
+    await super.onUnload(ctx);
+  }
+}
+
+registerPlugin(new LanternCord());
+export * from "@pumpkinmc/pumpkin-api-ts";
