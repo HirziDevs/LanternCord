@@ -18,11 +18,11 @@ if (!witPath) {
 
 const js = await esbuild.build({
   entryPoints: [entry], bundle: true, write: false, format: "esm", target: "es2022",
-  external: ["pumpkin:*", "wasi:*"],
+  external: ["pumpkin:*", "wasi:*"], minify: true,
 });
 const { component } = await componentize({
   worldName: "plugin", witPath, jsSource: js.outputFiles[0].text,
-  optSize: true, sync: false, minify: true,
+  optSize: true, sync: false,
 });
 fs.mkdirSync("build", { recursive: true });
 const raw = "build/raw.wasm";
