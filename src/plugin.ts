@@ -237,7 +237,7 @@ async function pollDiscord(server: Server): Promise<void> {
         nickname,
       };
       const command = content.toLowerCase();
-      if (command === "/players" || command === "!players") {
+      if (command === "!players") {
         if (selectedConfig.messages.players.enabled) {
           if (allow("players", PLAYERS_COOLDOWN_SECONDS)) {
             await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig);

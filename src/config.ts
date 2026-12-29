@@ -274,7 +274,7 @@ discord-to-minecraft:
   enabled: true
   content: "&8[&9Discord&8] &f{nickname}: &7{message}"
 
-# Reply to /players or !players typed in the Discord channel.
+# Reply to !players typed in the Discord channel.
 # Placeholders: {players} {online} {max}
 players:
   enabled: true
