@@ -8,9 +8,10 @@ Relay Minecraft chat and server events to Discord, and send Discord messages bac
 
 [![PumpkinMC](https://img.shields.io/badge/PumpkinMC-plugin-67B7D1?style=for-the-badge)](https://github.com/Pumpkin-MC/Pumpkin)
 [![TypeScript](https://img.shields.io/badge/TypeScript-WASI-3178C6?style=for-the-badge&logo=typescript&logoColor=FFFFFF)](https://www.typescriptlang.org/)
-[![WebAssembly](https://img.shields.io/badge/WebAssembly-component-654FF0?style=for-the-badge&logo=webassembly&logoColor=FFFFFF)](https://webassembly.org/)
+![Version](https://img.shields.io/badge/version-1.0.1-blue?style=for-the-badge)
+![PumpkinMC%20API](https://img.shields.io/badge/PumpkinMC%20API-0.2.1-67B7D1?style=for-the-badge)
 
-[Source code](https://github.com/hirzidevs/lanterncord) · [Releases](https://github.com/hirzidevs/lanterncord/releases)
+[Marketplace](https://market.pumpkinmc.org/plugin/KtDMLYdE-lanterncord) · [Releases](https://github.com/hirzidevs/lanterncord/releases)
 
 </div>
 
@@ -24,7 +25,10 @@ LanternCord is a PumpkinMC plugin that connects a Minecraft server with a Discor
 
 - **Two-way chat** between Minecraft and Discord.
 - **Server and player event notices** for starts, stops, joins, leaves, deaths, and advancements.
-- **Custom messages and embeds** configured in `messages.yml`.
+- **Player list:** type `!players` in the Discord channel to see who is online.
+- **Webhook chat (optional):** in-game chat appears in Discord under each player's name and skin.
+- **Channel topic status (optional):** online players, uptime, TPS and MSPT in the channel topic.
+- **Custom messages, embeds and Components V2 containers** configured in `messages.yml`.
 
 ## Getting started
 
@@ -48,10 +52,12 @@ The built component is `build/lanterncord.wasm`.
 ### Install and configure
 
 1. Put `lanterncord.wasm` in the Pumpkin server's `plugins/` directory and start the server.
-2. Set `bot-token` and `channel-id` in `plugins/data/lanterncord/config.yml`. LanternCord creates the configuration files on first load.
-3. Configure `messages.yml`, then restart the server to apply your changes.
+2. Set `bot-token` and `channel-id` in `plugins/data/lanterncord/config.yml`. LanternCord creates the configuration files on first load. If Pumpkin asks to grant the `http.outbound` and `fs.write.data` permissions, allow them.
+3. Configure `messages.yml` and the optional features in `config.yml`, then restart the server to apply your changes.
 
 The Discord bot needs **View Channel**, **Send Messages**, **Embed Links**, and **Read Message History** in the target channel. Enable **Message Content Intent** on the bot in the Developer Portal so LanternCord can read Discord messages.
+
+The optional features need extra permissions: **Manage Webhooks** for `use-webhook`, and **Manage Channels** for `channel-topic`.
 
 > **Keep your bot token private.** Do not commit it or share the contents of `config.yml`.
 
@@ -71,9 +77,36 @@ Located at `plugins/data/lanterncord/config.yml`:
 config-version: 1
 bot-token: "YOUR_DISCORD_BOT_TOKEN"
 channel-id: "123456789012345678"
+
+use-webhook: false
+
+channel-topic:
+  enabled: false
+  interval-seconds: 360
+  offline-text: "Server is offline"
+  text: |-
+    Online Players: {online}/{max}
+    Uptime: {uptime}
+    TPS: {tps}
 ```
 
-Set the bot token and quoted channel ID here. Existing files are not overwritten. A missing `config-version` is treated as version 1; newer versions produce a warning.
+Set the bot token and quoted channel ID here. Existing files are not overwritten. A missing `config-version` is treated as version 1; newer versions produce a warning. If you are upgrading, add `use-webhook` and `channel-topic` to your existing file to use them.
+
+### Webhook chat
+
+With `use-webhook: true`, the bot creates its own webhook and posts in-game chat under each player's name and skin. In this mode only the message text is sent, so the `content` and `embed` settings of `minecraft-to-discord` are not used. If the webhook fails, LanternCord sends the message as the bot instead.
+
+### Channel topic
+
+The first update happens 1 minute after the server starts, then every `interval-seconds` (minimum 300). `offline-text` is set when the server stops; leave it empty to keep the last status.
+
+| Placeholder | Value |
+| --- | --- |
+| `{online}`, `{max}` | Online and maximum players |
+| `{uptime}` | Time since LanternCord started |
+| `{tps}` | TPS averages over 1, 5 and 15 minutes |
+| `{tps_1m}`, `{tps_5m}`, `{tps_15m}` | A single TPS average |
+| `{mspt}` | Milliseconds per tick |
 
 ### `messages.yml`
 
@@ -114,7 +147,7 @@ leave:
 
 minecraft-to-discord:
   enabled: true
-  content: "{player}: {message}"
+  content: "**{player}**: {message}"
 
 death:
   enabled: true
@@ -134,14 +167,45 @@ advancement:
       name: "{player}"
       icon: "{avatar_url}"
     description: "Earned the advancement **{advancement}**."
+    thumbnail: "{advancement_icon}"
     color: "#f1c40f"
 
 discord-to-minecraft:
   enabled: true
   content: "&8[&9Discord&8] &f{nickname}: &7{message}"
+
+players:
+  enabled: true
+  content: ""
+  embed:
+    title: "Online players ({online}/{max})"
+    description: "{players}"
+    color: "#3498db"
 ```
 
 Embeds support `title`, `description`, `color`, `author`, `thumbnail`, `footer`, and `timestamp`. Use `embed: null` to send plain `content` instead. Colors accept quoted hex values or 24-bit integers.
+
+### Limits
+
+In-game chat is relayed at most once every 2 seconds per player, and extra messages are not sent to Discord. `!players` answers at most once every 30 seconds. Discord text shown in-game is cut at 256 characters, and formatting codes in it are disabled.
+
+### Components V2
+
+Add `container` to any message sent to Discord to use a Components V2 layout. It replaces `content` and `embed`, and each message allows only one container.
+
+```yaml
+join:
+  enabled: true
+  container:
+    color: "#2ecc71"
+    components:
+      - text: "**{player}** joined the server"
+        thumbnail: "{avatar_url}"
+      - separator: true
+      - text: "-# {online}/{max} online"
+```
+
+Each entry in `components` is `text` (with an optional `thumbnail`), `image` (a URL) or `separator: true`. Discord allows 40 components and 4,000 characters of text per message. With `use-webhook: true`, in-game chat still uses the webhook and ignores the container.
 
 | Event | Available placeholders |
 | --- | --- |
@@ -149,7 +213,8 @@ Embeds support `title`, `description`, `color`, `author`, `thumbnail`, `footer`,
 | `join`, `leave` | `{player}`, `{uuid}`, `{avatar_url}`, `{online}`, `{max}` |
 | `minecraft-to-discord` | `{player}`, `{uuid}`, `{avatar_url}`, `{message}`, `{online}`, `{max}` |
 | `death` | `{player}`, `{uuid}`, `{avatar_url}`, `{death_message}`, `{online}`, `{max}` |
-| `advancement` | `{player}`, `{uuid}`, `{avatar_url}`, `{advancement}`, `{advancement_id}`, `{online}`, `{max}` |
+| `advancement` | `{player}`, `{uuid}`, `{avatar_url}`, `{advancement}`, `{advancement_id}`, `{advancement_icon}`, `{online}`, `{max}` |
 | `discord-to-minecraft` | `{username}`, `{nickname}`, `{message}`, `{online}`, `{max}` |
+| `players` | `{players}`, `{online}`, `{max}` |
 
 Unknown placeholders stay as written. `discord-to-minecraft` supports `&` color codes and text only.
