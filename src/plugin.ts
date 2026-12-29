@@ -13,6 +13,7 @@ import * as logging from "pumpkin:plugin/logging@0.2.1";
 import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
 import { advancementIcon } from "./icons";
+import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
 import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendMessage } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
@@ -20,6 +21,7 @@ const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username
 let config: Config | undefined;
 let active = false;
 let pollTask: number | undefined;
+let topicTask: number | undefined;
 let pollPromise: Promise<void> | undefined;
 let lastMessageId: string | undefined;
 let pollChannelId: string | undefined;
@@ -258,6 +260,10 @@ class LanternCord extends Plugin {
       cancelTask(pollTask);
       pollTask = undefined;
     }
+    if (topicTask !== undefined) {
+      cancelTask(topicTask);
+      topicTask = undefined;
+    }
     const inFlight = pollPromise;
     if (inFlight) await inFlight;
 
@@ -279,6 +285,10 @@ class LanternCord extends Plugin {
       }
     }
     pollTask = this.scheduleRepeatingTask(1, 200, pollAndTrack);
+    if (nextConfig.channelTopic.enabled) {
+      startTopic();
+      topicTask = this.scheduleRepeatingTask(SAMPLE_TICKS, SAMPLE_TICKS, (server) => tickTopic(server, nextConfig));
+    }
   }
 
   private registerEvents(ctx: Context): void {
@@ -360,8 +370,13 @@ class LanternCord extends Plugin {
       cancelTask(pollTask);
       pollTask = undefined;
     }
+    if (topicTask !== undefined) {
+      cancelTask(topicTask);
+      topicTask = undefined;
+    }
     const inFlight = pollPromise;
     if (inFlight) await inFlight;
+    if (wasActive && config?.channelTopic.enabled) await offlineTopic(config);
     if (wasActive && config) await dispatchMessage("stop", serverValues(ctx.getServer()));
     await super.onUnload(ctx);
   }

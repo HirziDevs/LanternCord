@@ -20,6 +20,7 @@ config-version: ${CONFIG_VERSION}
 # 4. Invite the bot with: View Channel, Send Messages,
 #    Embed Links, Read Message History.
 #    For use-webhook also: Manage Webhooks.
+#    For channel-topic also: Manage Channels.
 #
 # Keep the token secret. If it leaks, reset it in the Developer Portal.
 bot-token: ""
@@ -35,6 +36,22 @@ channel-id: ""
 # like a normal Discord user. The bot creates the webhook itself
 # and needs the Manage Webhooks permission.
 use-webhook: false
+
+# --- Channel topic (optional) ---------------------
+# Shows server status in the channel topic.
+# The bot needs the Manage Channels permission.
+# The first update happens 1 minute after the server starts.
+channel-topic:
+  enabled: true
+  interval-seconds: 360   # at least 300 (Discord limit)
+  offline-text: "Server is offline"
+  # Write anything you like: your own words, emoji, order and line breaks.
+  # Placeholders: {online} {max} {uptime} {tps}
+  #               {tps_1m} {tps_5m} {tps_15m} {mspt}
+  text: |-
+    Online Players: {online}/{max}
+    Uptime: {uptime}
+    TPS: {tps}
 `;
 
 export const MESSAGE_EVENTS = [
@@ -72,6 +89,7 @@ export interface Config {
   botToken: string;
   channelId: string;
   useWebhook: boolean;
+  channelTopic: { enabled: boolean; intervalSeconds: number; offlineText: string; text: string };
   messages: MessagesConfig;
 }
 
@@ -390,6 +408,19 @@ function parseMessages(value: unknown): MessagesConfig {
   return messages;
 }
 
+const DEFAULT_TOPIC = "Online Players: {online}/{max}\nUptime: {uptime}\nTPS: {tps}";
+
+function parseTopic(value: unknown): Config["channelTopic"] {
+  const raw: any = value ? requireRecord(value, "config.yml.channel-topic") : {};
+  const interval = Number(raw["interval-seconds"] ?? 360);
+  return {
+    enabled: raw.enabled === true,
+    intervalSeconds: Number.isFinite(interval) ? Math.max(300, interval) : 360,
+    offlineText: String(raw["offline-text"] ?? "Server is offline"),
+    text: String(raw.text ?? DEFAULT_TOPIC),
+  };
+}
+
 export async function loadConfig(): Promise<Config> {
   const dir = await getDataDirectory();
   const rawConfig = await readOrCreateConfig(dir);
@@ -398,6 +429,7 @@ export async function loadConfig(): Promise<Config> {
   const channelId = stringField(rawConfig, "channel-id", "", "config.yml").trim();
   const useWebhook = rawConfig["use-webhook"] ?? false;
   if (typeof useWebhook !== "boolean") throw new Error("config.yml.use-webhook must be true or false");
+  const channelTopic = parseTopic(rawConfig["channel-topic"]);
   let messagesText = await readFile(dir, "messages.yml");
 
   if (messagesText === undefined) {
@@ -410,6 +442,7 @@ export async function loadConfig(): Promise<Config> {
     botToken,
     channelId,
     useWebhook,
+    channelTopic,
     messages: parseMessages(parsedMessages),
   };
 }

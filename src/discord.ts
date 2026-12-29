@@ -41,7 +41,7 @@ function decodeUtf8(bytes: number[]): string {
 
 async function request(
   token: string,
-  method: "get" | "post",
+  method: "get" | "post" | "patch",
   path: string,
   payload?: unknown,
 ): Promise<{ status: number; body: string }> {
@@ -253,5 +253,11 @@ export async function sendAsUser(
     webhook = undefined;
     result = await request(token, "post", await ensureWebhook(token, channelId), payload);
   }
+  return result.status;
+}
+
+export async function setChannelTopic(token: string, channelId: string, topic: string): Promise<number> {
+  const path = `/channels/${encodeURIComponent(channelId)}`;
+  const result = await request(token, "patch", path, { topic: truncate(topic, 1024) });
   return result.status;
 }
