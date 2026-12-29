@@ -1,5 +1,6 @@
 // @ts-ignore -- provided by the WASI runtime
 import { getDirectories } from "wasi:filesystem/preopens@0.3.0";
+// @ts-ignore -- js-yaml does not ship with TypeScript declarations
 import { load } from "js-yaml";
 
 const parse = (text: string): unknown => load(text) ?? null;
