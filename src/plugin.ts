@@ -12,6 +12,7 @@ import { now as systemClockNow } from "wasi:clocks/system-clock@0.3.0";
 import * as logging from "pumpkin:plugin/logging@0.2.1";
 import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
+import { advancementIcon } from "./icons";
 import { DiscordEmbed, DiscordMessage, getMessages, sendMessage } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
@@ -304,6 +305,7 @@ class LanternCord extends Plugin {
         ...playerValues(server, player),
         advancement,
         advancement_id: advancementId,
+        advancement_icon: advancementIcon(advancementId),
       });
     });
   }

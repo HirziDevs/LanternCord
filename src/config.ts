@@ -120,6 +120,7 @@ const DEFAULT_MESSAGES: MessagesConfig = {
     embed: {
       author: { name: "{player}", icon: "{avatar_url}" },
       description: "Earned the advancement **{advancement}**.",
+      thumbnail: "{advancement_icon}",
       color: 0xf1c40f,
     },
   },
@@ -200,7 +201,7 @@ death:
     description: "{death_message}"
     color: "#e74c3c"
 
-# Placeholders: {player} {uuid} {avatar_url} {advancement} {advancement_id}
+# Placeholders: {player} {uuid} {avatar_url} {advancement} {advancement_id} {advancement_icon}
 advancement:
   enabled: true
   content: ""
@@ -209,6 +210,7 @@ advancement:
       name: "{player}"
       icon: "{avatar_url}"
     description: "Earned the advancement **{advancement}**."
+    thumbnail: "{advancement_icon}"
     color: "#f1c40f"
 
 # Discord chat shown in-game. Text only, no embed.
