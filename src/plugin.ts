@@ -117,6 +117,13 @@ function minecraftSafe(value: string): string {
   return Array.from(value.replace(/§/g, "").replace(/&/g, "＆")).slice(0, 256).join("");
 }
 
+function consoleSafe(value: string): string {
+  return value
+    .replace(/&[0-9a-fk-or]/gi, "")
+    .replace(/[\u0000-\u001f\u007f]/g, " ")
+    .trim();
+}
+
 const CHAT_COOLDOWN_SECONDS = 2;
 const PLAYERS_COOLDOWN_SECONDS = 30;
 const lastUse = new Map<string, number>();
@@ -224,7 +231,7 @@ function stripDiscordMarkdownName(name: string): string {
     .trim();
 }
 
-function minecraftPlayerFromDiscordMessage(message: DiscordMessage | undefined): string {
+function minecraftPlayerFromDiscordMessage(message: DiscordMessage | null | undefined): string {
   if (!message) return "";
 
   if (!message.author.bot && !message.webhook_id) return "";
@@ -240,7 +247,7 @@ function minecraftPlayerFromDiscordMessage(message: DiscordMessage | undefined):
   return "";
 }
 
-function replyTargetFromDiscordMessage(message: DiscordMessage | undefined): string {
+function replyTargetFromDiscordMessage(message: DiscordMessage | null | undefined): string {
   if (!message) return "";
 
   const minecraftPlayer = minecraftPlayerFromDiscordMessage(message);
@@ -395,6 +402,7 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       const rendered = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) =>
         Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all);
       if (rendered.trim()) {
+        logging.log("info", consoleSafe(rendered));
         for (const player of server.getAllPlayers()) {
           player.sendSystemMessage(
             TextComponent.fromLegacyStringWithCode(rendered, "&"),
