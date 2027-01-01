@@ -28,7 +28,7 @@ interface ChannelState { lastId?: string; loaded: boolean; error?: string }
 const channels = new Map<string, ChannelState>();
 
 function escapeDiscordMarkdown(value: string): string {
-  return value.replace(/([\\*_~`|>\[\]()])/g, "\\$1");
+  return value.replace(/([\\*~`|>\[\]()])/g, "\\$1");
 }
 
 function format(template: string, values: Record<string, string>): string {
