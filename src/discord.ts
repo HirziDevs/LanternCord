@@ -97,6 +97,7 @@ export interface DiscordMessage {
   embeds?: Array<{ author?: { name?: string } }>;
   referenced_message?: DiscordMessage | null;
   message_reference?: { message_id?: string } | null;
+  mentions?: Array<{ id: string; username: string; global_name?: string | null }>;
 }
 
 export interface DiscordEmbed {
@@ -174,7 +175,8 @@ export async function sendMessage(
   replyToMessageId?: string,
 ): Promise<number> {
   const normalizedEmbed = embed ? normalizeEmbed(embed) : undefined;
-  const normalizedContent = truncate(content, 2000);
+  const expandedMentions = await expandDiscordMentions(token, channelId, content);
+  const normalizedContent = truncate(expandedMentions.content, 2000);
   const hasEmbedContent =
     normalizedEmbed !== undefined &&
     Boolean(
@@ -190,7 +192,10 @@ export async function sendMessage(
 
   const payload: Record<string, unknown> = {
     content: normalizedContent,
-    allowed_mentions: { parse: [] },
+    allowed_mentions: {
+      parse: [],
+      users: expandedMentions.userIds,
+    },
   };
   if (hasEmbedContent) payload.embeds = [normalizedEmbed];
   if (replyToMessageId) {
@@ -264,6 +269,7 @@ export async function getMessage(
 const webhooks = new Map<string, string>();
 type Place = { channel: string; guild: string; guildId: string };
 const channelPlaces = new Map<string, Place>();
+const discordMembers = new Map<string, Array<{ id: string; names: string[] }>>();
 
 export async function channelPlace(token: string, channelId: string): Promise<Place> {
   const cached = channelPlaces.get(channelId);
@@ -273,6 +279,49 @@ export async function channelPlace(token: string, channelId: string): Promise<Pl
   const place = { channel: String(channel.name), guild: String(guild.name), guildId: String(channel.guild_id) };
   channelPlaces.set(channelId, place);
   return place;
+}
+
+async function expandDiscordMentions(
+  token: string,
+  channelId: string,
+  content: string,
+): Promise<{ content: string; userIds: string[] }> {
+  let place: Place;
+  try {
+    place = await channelPlace(token, channelId);
+  } catch {
+    return { content, userIds: [] };
+  }
+
+  let members = discordMembers.get(place.guildId);
+  if (!members) {
+    const guild = `/guilds/${encodeURIComponent(place.guildId)}`;
+    const response: any[] = await apiJson(token, "get", `${guild}/members?limit=1000`);
+    members = response.map((member: any) => ({
+      id: String(member.user.id),
+      names: [...new Set([
+        member.nick,
+        member.user.global_name,
+        member.user.username,
+      ].filter((name: unknown): name is string => typeof name === "string" && name.length > 0))],
+    }));
+    discordMembers.set(place.guildId, members);
+  }
+
+  let expanded = content;
+  const userIds: string[] = [];
+  const aliases = members.flatMap((member) =>
+    member.names.map((name) => ({ id: member.id, name })),
+  ).sort((left, right) => right.name.length - left.name.length);
+  for (const alias of aliases) {
+    const escapedName = alias.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pattern = new RegExp(`(^|[^A-Za-z0-9_.-])@${escapedName}(?=$|[^A-Za-z0-9_.-])`, "gi");
+    if (pattern.test(expanded)) {
+      expanded = expanded.replace(pattern, `$1<@${alias.id}>`);
+      userIds.push(alias.id);
+    }
+  }
+  return { content: expanded, userIds: [...new Set(userIds)] };
 }
 
 async function apiJson(token: string, method: "get" | "post", path: string, payload?: unknown): Promise<any> {
@@ -339,11 +388,12 @@ export async function sendAsUser(
   content: string,
 ): Promise<number> {
   const safeName = truncate(username.replace(/discord/gi, "disc0rd").replace(/clyde/gi, "clyd3"), 80);
+  const expandedMentions = await expandDiscordMentions(token, channelId, content);
   const payload = {
     username: safeName,
     avatar_url: avatarUrl,
-    content: truncate(content, 2000),
-    allowed_mentions: { parse: [] },
+    content: truncate(expandedMentions.content, 2000),
+    allowed_mentions: { parse: [], users: expandedMentions.userIds },
   };
   let result = await request(token, "post", await ensureWebhook(token, channelId), payload);
   if (result.status === 404) {

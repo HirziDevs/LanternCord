@@ -263,6 +263,21 @@ function replyTargetFromDiscordMessage(message: DiscordMessage | null | undefine
   return "";
 }
 
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function mentionedMinecraftPlayers(server: Server, content: string): Player[] {
+  return server.getAllPlayers().filter((player) => {
+    const name = player.getName();
+    const pattern = new RegExp(
+      `(^|[^A-Za-z0-9_.-])@${escapeRegex(name)}(?=$|[^A-Za-z0-9_.-])`,
+      "i",
+    );
+    return pattern.test(content);
+  });
+}
+
 function validMessage(message: DiscordMessage): boolean {
   return Boolean(
     message &&
@@ -323,7 +338,15 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
 
       const username = sanitizeDiscordName(message.author.username);
       const nickname = sanitizeDiscordName(message.member?.nick || message.author.global_name || username);
-      const content = message.content.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      let content = message.content.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      for (const mention of message.mentions ?? []) {
+        const mentionName = sanitizeDiscordName(
+          mention.global_name || mention.username,
+        );
+        content = content
+          .replace(new RegExp(`<@!?${escapeRegex(mention.id)}>`, "g"), `@${mentionName}`);
+      }
+      const mentionedPlayers = mentionedMinecraftPlayers(server, content);
       const referencedMessage = message.referenced_message;
       const referencedMessageId = referencedMessage?.id ?? message.message_reference?.message_id;
       let replyPlayer =
@@ -408,6 +431,18 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
             TextComponent.fromLegacyStringWithCode(rendered, "&"),
             false,
           );
+          if (
+            replyPlayer &&
+            player.getName().toLowerCase() === replyPlayer.toLowerCase()
+          ) {
+            player.playSound("entity-experience-orb-pickup", "master", 1, 1);
+          } else if (
+            mentionedPlayers.some((mentioned) =>
+              mentioned.getName().toLowerCase() === player.getName().toLowerCase()
+            )
+          ) {
+            player.playSound("entity-experience-orb-pickup", "master", 1, 1);
+          }
         }
       }
     }
