@@ -205,7 +205,22 @@ function allow(key: string, gap: number): boolean {
 async function checkForUpdate(): Promise<void> {
   try {
     const latest = await latestRelease();
-    if (latest !== packageMetadata.version) {
+    const latestParts = latest.trim().replace(/^v/i, "").split(/[+-]/, 1)[0].split(".");
+    const currentParts = packageMetadata.version.trim().replace(/^v/i, "").split(/[+-]/, 1)[0].split(".");
+    const validVersion = (parts: string[]) =>
+      parts.length === 3 && parts.every((part) => /^\d+$/.test(part));
+    let isNewer = false;
+    if (validVersion(latestParts) && validVersion(currentParts)) {
+      for (let index = 0; index < 3; index++) {
+        const latestPart = Number(latestParts[index]);
+        const currentPart = Number(currentParts[index]);
+        if (latestPart !== currentPart) {
+          isNewer = latestPart > currentPart;
+          break;
+        }
+      }
+    }
+    if (isNewer) {
       logging.log("warn", `New LanternCord version ${latest} is available! You are using ${packageMetadata.version}. Update here: https://github.com/hirzidevs/lanterncord/releases/latest`);
     }
   } catch (e) {
