@@ -101,6 +101,16 @@ export interface DiscordMessage {
   attachments?: Array<{ id: string; filename: string; url: string; proxy_url?: string; content_type?: string }>;
 }
 
+export class DiscordRateLimitError extends Error {
+  constructor(
+    readonly retryAfterMs: number,
+    readonly global: boolean,
+  ) {
+    super(`Discord rate limited this request for ${retryAfterMs} ms`);
+    this.name = "DiscordRateLimitError";
+  }
+}
+
 export interface DiscordEmbed {
   title?: string;
   description?: string;
@@ -244,6 +254,21 @@ export async function getMessages(
     : "?limit=100";
   const messagePath = `/channels/${encodeURIComponent(channelId)}/messages${query}`;
   const result = await request(token, "get", messagePath);
+  if (result.status === 429) {
+    let retryAfterMs = 1000;
+    let global = false;
+    try {
+      const rateLimit = JSON.parse(result.body) as { retry_after?: unknown; global?: unknown };
+      const retryAfter = Number(rateLimit.retry_after);
+      if (Number.isFinite(retryAfter) && retryAfter >= 0) {
+        retryAfterMs = Math.ceil(retryAfter * 1000);
+      }
+      global = rateLimit.global === true;
+    } catch {
+      // Malformed 429 bodies still receive a short delay to avoid retrying every poll tick.
+    }
+    throw new DiscordRateLimitError(retryAfterMs, global);
+  }
   if (result.status < 200 || result.status >= 300) {
     throw new Error(`Discord API returned HTTP ${result.status}`);
   }

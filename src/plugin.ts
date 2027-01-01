@@ -16,7 +16,7 @@ import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig }
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessage, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace, highestRole } from "./discord";
+import { DiscordEmbed, DiscordMessage, DiscordRateLimitError, ensureWebhook, getMessage, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace, highestRole } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -25,9 +25,15 @@ let active = false;
 let pollTask: number | undefined;
 let topicTask: number | undefined;
 let pollPromise: Promise<void> | undefined;
-interface ChannelState { lastId?: string; loaded: boolean; error?: string }
+interface ChannelState { lastId?: string; loaded: boolean; error?: string; retryAtMs?: number }
 const channels = new Map<string, ChannelState>();
 const webhookPlayerNames = new Map<string, string>();
+let globalRetryAtMs = 0;
+
+function systemClockMilliseconds(): number {
+  const current = systemClockNow();
+  return Number(current.seconds) * 1000 + Number(current.nanoseconds) / 1_000_000;
+}
 
 function escapeDiscordMarkdown(value: string): string {
   return value.replace(/([\\*~`|>\[\]()])/g, "\\$1");
@@ -305,8 +311,10 @@ function validMessage(message: DiscordMessage): boolean {
 async function pollDiscord(server: Server): Promise<void> {
   const selectedConfig = config;
   if (!active || !selectedConfig?.botToken) return;
+  if (systemClockMilliseconds() < globalRetryAtMs) return;
   for (const channelId of selectedConfig.channelIds) {
     if (!active || config !== selectedConfig) return;
+    if (systemClockMilliseconds() < globalRetryAtMs) return;
     await pollChannel(server, selectedConfig, channelId);
   }
 }
@@ -314,6 +322,11 @@ async function pollDiscord(server: Server): Promise<void> {
 async function pollChannel(server: Server, selectedConfig: Config, channelId: string): Promise<void> {
   const state = channels.get(channelId) ?? { loaded: false };
   channels.set(channelId, state);
+  const now = systemClockMilliseconds();
+  if (state.retryAtMs !== undefined) {
+    if (now < state.retryAtMs) return;
+    state.retryAtMs = undefined;
+  }
   try {
     const messages = await getMessages(selectedConfig.botToken, channelId, state.lastId);
     if (!active || config !== selectedConfig) return;
@@ -489,6 +502,18 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       }
     }
   } catch (e) {
+    if (e instanceof DiscordRateLimitError) {
+      const retryAtMs = systemClockMilliseconds() + e.retryAfterMs;
+      if (e.global) {
+        globalRetryAtMs = Math.max(globalRetryAtMs, retryAtMs);
+      } else {
+        state.retryAtMs = retryAtMs;
+      }
+      const message = `Discord rate limited channel ${channelId}; retrying in ${e.retryAfterMs} ms${e.global ? " (global; pausing all channels)" : ""}`;
+      if (message !== state.error) logging.log("warn", message);
+      state.error = message;
+      return;
+    }
     const message = String(e);
     if (message !== state.error) { logging.log("error", `Discord polling failed for channel ${channelId}: ${message}`); }
     state.error = message;
@@ -532,6 +557,7 @@ class LanternCord extends Plugin {
     if (inFlight) await inFlight;
 
     channels.clear();
+    globalRetryAtMs = 0;
     config = nextConfig;
 
     if (!nextConfig.botToken || !nextConfig.channelIds.length) return;
@@ -545,7 +571,7 @@ class LanternCord extends Plugin {
         }
       }
     }
-    pollTask = this.scheduleRepeatingTask(1, 200, pollAndTrack);
+    pollTask = this.scheduleRepeatingTask(1, 40, pollAndTrack);
     if (nextConfig.channelTopic.enabled) {
       startTopic();
       topicTask = this.scheduleRepeatingTask(SAMPLE_TICKS, SAMPLE_TICKS, (server) => tickTopic(server, nextConfig));
