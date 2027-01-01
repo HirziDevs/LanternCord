@@ -8,7 +8,7 @@ Relay Minecraft chat and server events to Discord, and send Discord messages bac
 
 [![PumpkinMC](https://img.shields.io/badge/PumpkinMC-plugin-67B7D1?style=for-the-badge)](https://github.com/Pumpkin-MC/Pumpkin)
 [![TypeScript](https://img.shields.io/badge/TypeScript-WASI-3178C6?style=for-the-badge&logo=typescript&logoColor=FFFFFF)](https://www.typescriptlang.org/)
-![Version](https://img.shields.io/badge/version-1.1.0-blue?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-1.2.0-blue?style=for-the-badge)
 ![PumpkinMC%20API](https://img.shields.io/badge/PumpkinMC%20API-0.2.1-67B7D1?style=for-the-badge)
 
 [Marketplace](https://market.pumpkinmc.org/plugin/KtDMLYdE-lanterncord) · [Releases](https://github.com/hirzidevs/lanterncord/releases)
