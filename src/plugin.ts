@@ -453,6 +453,15 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       };
       const rendered = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) =>
         Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all);
+      const messageMarker = "\u0000";
+      let markerInserted = false;
+      const renderedWithMessageMarker = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) => {
+        if (key.toLowerCase() === "message" && !markerInserted) {
+          markerInserted = true;
+          return messageMarker;
+        }
+        return Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all;
+      });
       const imageAttachments = (message.attachments ?? []).filter((attachment) =>
         attachment.content_type?.toLowerCase().startsWith("image/") ||
         /\.(png|jpe?g|gif|webp|bmp)$/i.test(attachment.filename),
@@ -461,12 +470,33 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
         const attachmentLabels = imageAttachments.map((attachment) =>
           `[${minecraftSafe(attachment.filename)}]`,
         ).join(" ");
-        const consoleText = message.content.trim()
-          ? `${attachmentLabels ? `${attachmentLabels} ` : ""}${message.content.trim()}`
-          : attachmentLabels;
+        const markerIndex = renderedWithMessageMarker.indexOf(messageMarker);
+        const consoleText = imageAttachments.length && markerIndex >= 0
+          ? `${renderedWithMessageMarker.slice(0, markerIndex)}${attachmentLabels}${message.content.trim() ? ` ${message.content.trim()}` : ""}${renderedWithMessageMarker.slice(markerIndex + messageMarker.length)}`
+          : message.content.trim()
+            ? `${attachmentLabels ? `${attachmentLabels} ` : ""}${message.content.trim()}`
+            : attachmentLabels;
         logging.log("info", consoleSafe(consoleText));
         const component = TextComponent.text("");
-        if (imageAttachments.length) {
+        if (imageAttachments.length && markerIndex >= 0) {
+          const prefix = renderedWithMessageMarker.slice(0, markerIndex);
+          const suffix = renderedWithMessageMarker.slice(markerIndex + messageMarker.length);
+          if (prefix) component.addChild(TextComponent.fromLegacyStringWithCode(prefix, "&"));
+          imageAttachments.forEach((attachment, index) => {
+            if (index > 0) component.addChild(TextComponent.text(" "));
+            const label = TextComponent.text(`[${attachment.filename}]`);
+            label.underlined(true);
+            label.clickOpenUrl(attachment.url);
+            component.addChild(label);
+          });
+          if (message.content.trim()) {
+            component.addChild(TextComponent.text(" "));
+            component.addChild(TextComponent.fromLegacyStringWithCode(inGame.message, "&"));
+          }
+          if (suffix) component.addChild(TextComponent.fromLegacyStringWithCode(suffix, "&"));
+        } else if (imageAttachments.length) {
+          component.addChild(TextComponent.fromLegacyStringWithCode(rendered, "&"));
+          if (rendered.trim()) component.addChild(TextComponent.text(" "));
           imageAttachments.forEach((attachment, index) => {
             if (index > 0) component.addChild(TextComponent.text(" "));
             const label = TextComponent.text(`[${attachment.filename}]`);
@@ -475,8 +505,7 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
             component.addChild(label);
           });
         }
-        if (message.content.trim()) {
-          if (imageAttachments.length) component.addChild(TextComponent.text(" "));
+        if (!imageAttachments.length && message.content.trim()) {
           component.addChild(
             TextComponent.fromLegacyStringWithCode(
               rendered,
