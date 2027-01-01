@@ -339,7 +339,7 @@ class LanternCord extends Plugin {
     return {
       name: packageMetadata.name,
       version: packageMetadata.version,
-      authors: ["HirziDevs"],
+      authors: [packageMetadata.author],
       description: packageMetadata.description,
       dependencies: [],
       permissions: ["http.outbound", "fs.write.data"],
