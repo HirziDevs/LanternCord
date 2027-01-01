@@ -45,7 +45,7 @@ channel-id: ""
 check-updates: true
 
 # --- Webhook (optional) ---------------------------
-# true: in-game chat appears under each player's name and skin,
+# true: in-game chat appears under each player's name and avatar,
 # like a normal Discord user. The bot creates the webhook itself
 # and needs the Manage Webhooks permission.
 use-webhook: false
@@ -214,7 +214,8 @@ const DEFAULT_MESSAGES_YAML = `# ===============================================
 # PLACEHOLDERS
 #   {online} {max}       Online and maximum players (all events)
 #   {player} {uuid}      Player name and UUID (player events)
-#   {avatar_url}         Player head image (player events)
+#   {avatar_url}         Player head image: online UUID, offline skin texture,
+#                        or player name as fallback (player events)
 #   {message}            Chat text (both chat directions)
 #   {death_message}      death
 #   {advancement} {advancement_id} {advancement_icon}

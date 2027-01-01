@@ -99,7 +99,7 @@ config-version: 1          # do not change
 bot-token: ""
 channel-id: ""             # quoted ID, or a list of up to 5
 check-updates: true        # warn about new releases; nothing is downloaded
-use-webhook: false         # show in-game chat with player names and skins
+use-webhook: false         # show in-game chat with player names and avatars
 
 mention-sound:             # played on Discord mentions and replies
   enabled: true
@@ -118,6 +118,7 @@ channel-topic:             # needs Manage Channels
 ```
 
 - **Webhook:** needs **Manage Webhooks**. Only the message text is used, and the bot sends it normally if the webhook fails.
+- **Player avatars:** online mode uses the player's UUID. Offline mode uses the active skin texture when available, then falls back to the player name. Join messages wait up to 5 seconds for a skin that a skin plugin applies after the join event.
 - **Channel topic:** first updates 1 minute after startup. Placeholders are `{online}`, `{max}`, `{uptime}`, `{tps}`, `{tps_1m}`, `{tps_5m}`, `{tps_15m}`, and `{mspt}`.
 
 ### `messages.yml`
@@ -152,7 +153,7 @@ discord-to-minecraft:
 | Events | Placeholders |
 | --- | --- |
 | All except `discord-to-minecraft` | `{online}`, `{max}` |
-| Player events | `{player}`, `{uuid}`, `{avatar_url}` |
+| Player events | `{player}`, `{uuid}`, `{avatar_url}` (`{avatar_url}` uses the online UUID, offline skin texture, or player-name fallback) |
 | `minecraft-to-discord` | `{message}` |
 | `death` | `{death_message}` |
 | `advancement` | `{advancement}`, `{advancement_id}`, `{advancement_icon}` |

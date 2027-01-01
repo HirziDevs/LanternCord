@@ -6,6 +6,7 @@ import { Player } from "pumpkin:plugin/player@0.2.1";
 import { Server } from "pumpkin:plugin/server@0.2.1";
 import { TextComponent } from "pumpkin:plugin/text@0.2.1";
 import { toString as uuidToString } from "pumpkin:plugin/uuid@0.2.1";
+import type { Uuid } from "pumpkin:plugin/uuid@0.2.1";
 import { cancelTask } from "pumpkin:plugin/scheduler@0.2.1";
 import type { Sound } from "pumpkin:plugin/sounds@0.2.1";
 // @ts-ignore -- provided by the WASI runtime
@@ -13,6 +14,7 @@ import { now as systemClockNow } from "wasi:clocks/system-clock@0.3.0";
 import * as logging from "pumpkin:plugin/logging@0.2.1";
 import packageMetadata from "../package.json";
 import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig } from "./config";
+import { playerAvatarUrl } from "./avatar";
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
@@ -28,6 +30,10 @@ let pollPromise: Promise<void> | undefined;
 interface ChannelState { lastId?: string; loaded: boolean; error?: string; retryAtMs?: number }
 const channels = new Map<string, ChannelState>();
 const webhookPlayerNames = new Map<string, string>();
+const pendingJoins = new Map<string, { uuid: Uuid; playerName: string; startedAtMs: number }>();
+let joinTask: number | undefined;
+const JOIN_SKIN_TIMEOUT_MS = 5_000;
+const JOIN_SKIN_POLL_TICKS = 2;
 let globalRetryAtMs = 0;
 
 function systemClockMilliseconds(): number {
@@ -59,12 +65,53 @@ function serverValues(server: Server): Record<string, string> {
 
 function playerValues(server: Server, player: Player): Record<string, string> {
   const uuid = uuidToString(player.getId());
+  const playerName = player.getName();
+  let avatarUrl = `https://mc-heads.net/avatar/${uuid}`;
+  try {
+    avatarUrl = playerAvatarUrl(server.isOnlineMode(), uuid, playerName, player.getSkin()?.value);
+  } catch {
+    // Avatar lookup must never prevent the message from being sent.
+    avatarUrl = `https://mc-heads.net/avatar/${playerName}`;
+  }
   return {
     ...serverValues(server),
-    player: player.getName(),
+    player: playerName,
     uuid,
-    avatar_url: `https://mc-heads.net/avatar/${uuid}`,
+    avatar_url: avatarUrl,
   };
+}
+
+async function pollPendingJoins(server: Server): Promise<void> {
+  const now = systemClockMilliseconds();
+  for (const [id, pending] of pendingJoins) {
+    const player = server.getPlayerByUuid(pending.uuid);
+    let avatarUrl: string | undefined;
+    if (player) {
+      try {
+        const onlineMode = server.isOnlineMode();
+        const skinValue = player.getSkin()?.value;
+        if (onlineMode || skinValue || now - pending.startedAtMs >= JOIN_SKIN_TIMEOUT_MS) {
+          avatarUrl = playerAvatarUrl(onlineMode, id, pending.playerName, skinValue);
+        }
+      } catch {
+        if (now - pending.startedAtMs >= JOIN_SKIN_TIMEOUT_MS) {
+          avatarUrl = `https://mc-heads.net/avatar/${pending.playerName}`;
+        }
+      }
+    }
+    if (!player || now - pending.startedAtMs >= JOIN_SKIN_TIMEOUT_MS) {
+      avatarUrl ??= `https://mc-heads.net/avatar/${pending.playerName}`;
+    }
+    if (avatarUrl === undefined) continue;
+
+    pendingJoins.delete(id);
+    await dispatchMessage("join", {
+      ...serverValues(server),
+      player: pending.playerName,
+      uuid: id,
+      avatar_url: avatarUrl,
+    });
+  }
 }
 
 function renderEmbed(
@@ -615,7 +662,20 @@ class LanternCord extends Plugin {
 
     on("player-join", async (server, event) => {
       const { player } = event.getPlayerJoin();
-      await dispatchMessage("join", playerValues(server, player));
+      const uuid = player.getId();
+      const id = uuidToString(uuid);
+      pendingJoins.set(id, {
+        uuid,
+        playerName: player.getName(),
+        startedAtMs: systemClockMilliseconds(),
+      });
+      if (joinTask === undefined) {
+        joinTask = this.scheduleRepeatingTask(
+          JOIN_SKIN_POLL_TICKS,
+          JOIN_SKIN_POLL_TICKS,
+          pollPendingJoins,
+        );
+      }
     });
 
     on("player-leave", async (server, event) => {
@@ -684,6 +744,11 @@ class LanternCord extends Plugin {
   async onUnload(ctx: Context): Promise<void> {
     const wasActive = active;
     active = false;
+    if (joinTask !== undefined) {
+      cancelTask(joinTask);
+      joinTask = undefined;
+    }
+    pendingJoins.clear();
     if (pollTask !== undefined) {
       cancelTask(pollTask);
       pollTask = undefined;
