@@ -50,6 +50,14 @@ check-updates: true
 # and needs the Manage Webhooks permission.
 use-webhook: false
 
+# --- Mention and reply sound (optional) ----------------
+# Plays a sound when someone replies to or mentions an online Minecraft player.
+mention-sound:
+  enabled: true
+  sound: "entity.experience_orb.pickup"
+  volume: 1.0
+  pitch: 1.0
+
 # --- Channel topic (optional) ---------------------
 # Shows server status in the channel topic.
 # The bot needs the Manage Channels permission.
@@ -106,6 +114,7 @@ export interface Config {
   channelIds: string[];
   useWebhook: boolean;
   checkUpdates: boolean;
+  mentionSound: { enabled: boolean; sound: string; volume: number; pitch: number };
   channelTopic: { enabled: boolean; intervalSeconds: number; offlineText: string; text: string };
   messages: MessagesConfig;
 }
@@ -553,6 +562,20 @@ function parseTopic(value: unknown): Config["channelTopic"] {
   };
 }
 
+function parseMentionSound(value: unknown): Config["mentionSound"] {
+  const raw: any = value ? requireRecord(value, "config.yml.mention-sound") : {};
+  const volume = Number(raw.volume ?? 1);
+  const pitch = Number(raw.pitch ?? 1);
+  return {
+    enabled: raw.enabled !== false,
+    sound: typeof raw.sound === "string" && raw.sound.trim()
+      ? raw.sound.trim()
+      : "entity.experience_orb.pickup",
+    volume: Number.isFinite(volume) ? Math.max(0, Math.min(volume, 1)) : 1,
+    pitch: Number.isFinite(pitch) ? Math.max(0.5, Math.min(pitch, 2)) : 1,
+  };
+}
+
 export async function loadConfig(): Promise<Config> {
   const dir = await getDataDirectory();
   const rawConfig = await readOrCreateConfig(dir);
@@ -563,6 +586,7 @@ export async function loadConfig(): Promise<Config> {
   if (typeof useWebhook !== "boolean") throw new Error("config.yml.use-webhook must be true or false");
   const checkUpdates = rawConfig["check-updates"] ?? true;
   if (typeof checkUpdates !== "boolean") throw new Error("config.yml.check-updates must be true or false");
+  const mentionSound = parseMentionSound(rawConfig["mention-sound"]);
   const channelTopic = parseTopic(rawConfig["channel-topic"]);
   let messagesText = await readFile(dir, "messages.yml");
 
@@ -577,6 +601,7 @@ export async function loadConfig(): Promise<Config> {
     channelIds,
     useWebhook,
     checkUpdates,
+    mentionSound,
     channelTopic,
     messages: parseMessages(parsedMessages),
   };

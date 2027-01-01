@@ -82,6 +82,12 @@ check-updates: true
 
 use-webhook: false
 
+mention-sound:
+  enabled: true
+  sound: "entity.experience_orb.pickup"
+  volume: 1.0
+  pitch: 1.0
+
 channel-topic:
   enabled: false
   interval-seconds: 360

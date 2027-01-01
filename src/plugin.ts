@@ -7,6 +7,7 @@ import { Server } from "pumpkin:plugin/server@0.2.1";
 import { TextComponent } from "pumpkin:plugin/text@0.2.1";
 import { toString as uuidToString } from "pumpkin:plugin/uuid@0.2.1";
 import { cancelTask } from "pumpkin:plugin/scheduler@0.2.1";
+import type { Sound } from "pumpkin:plugin/sounds@0.2.1";
 // @ts-ignore -- provided by the WASI runtime
 import { now as systemClockNow } from "wasi:clocks/system-clock@0.3.0";
 import * as logging from "pumpkin:plugin/logging@0.2.1";
@@ -122,6 +123,19 @@ function consoleSafe(value: string): string {
     .replace(/&[0-9a-fk-or]/gi, "")
     .replace(/[\u0000-\u001f\u007f]/g, " ")
     .trim();
+}
+
+function playMentionSound(player: Player, selectedConfig: Config): void {
+  if (!selectedConfig.mentionSound.enabled) return;
+  const pumpkinSound = selectedConfig.mentionSound.sound
+    .replace(/\./g, "-")
+    .replace(/_/g, "-");
+  player.playSound(
+    pumpkinSound as Sound,
+    "master",
+    selectedConfig.mentionSound.volume,
+    selectedConfig.mentionSound.pitch,
+  );
 }
 
 const CHAT_COOLDOWN_SECONDS = 2;
@@ -435,13 +449,13 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
             replyPlayer &&
             player.getName().toLowerCase() === replyPlayer.toLowerCase()
           ) {
-            player.playSound("entity-experience-orb-pickup", "master", 1, 1);
+            playMentionSound(player, selectedConfig);
           } else if (
             mentionedPlayers.some((mentioned) =>
               mentioned.getName().toLowerCase() === player.getName().toLowerCase()
             )
           ) {
-            player.playSound("entity-experience-orb-pickup", "master", 1, 1);
+            playMentionSound(player, selectedConfig);
           }
         }
       }
