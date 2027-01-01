@@ -1,6 +1,6 @@
 {
   "name": "lanterncord",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "Relay Minecraft chat and server events to Discord, and send Discord messages back in-game.",
   "scripts": {
     "build": "node build.mjs"
