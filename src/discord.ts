@@ -98,6 +98,7 @@ export interface DiscordMessage {
   referenced_message?: DiscordMessage | null;
   message_reference?: { message_id?: string } | null;
   mentions?: Array<{ id: string; username: string; global_name?: string | null }>;
+  attachments?: Array<{ id: string; filename: string; url: string; proxy_url?: string; content_type?: string }>;
 }
 
 export interface DiscordEmbed {

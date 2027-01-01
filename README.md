@@ -231,5 +231,8 @@ Each entry in `components` is `text` (with an optional `thumbnail`), `image` (a 
 
 Unknown placeholders stay as written. `discord-to-minecraft` supports `&` color codes and text only.
 
+Image attachments uploaded to Discord are shown in Minecraft chat as clickable
+`[filename.ext]` links. Clicking the text opens the attachment URL in the user's browser.
+
 When replying to a Minecraft webhook message, set `reply-format` under `discord-to-minecraft`
 to customize the reply text. `{reply_player}` is optional; if omitted, the player name is appended.

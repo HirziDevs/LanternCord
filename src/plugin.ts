@@ -348,7 +348,9 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
           stripDiscordMarkdownName(message.member?.nick || message.author.global_name || message.author.username),
         );
       }
-      if (message.author.bot || message.webhook_id || !message.content.trim()) continue;
+      if (message.author.bot || message.webhook_id) continue;
+      const hasAttachments = Boolean(message.attachments?.length);
+      if (!message.content.trim() && !hasAttachments) continue;
 
       const username = sanitizeDiscordName(message.author.username);
       const nickname = sanitizeDiscordName(message.member?.nick || message.author.global_name || username);
@@ -438,13 +440,39 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       };
       const rendered = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) =>
         Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all);
-      if (rendered.trim()) {
-        logging.log("info", consoleSafe(rendered));
-        for (const player of server.getAllPlayers()) {
-          player.sendSystemMessage(
-            TextComponent.fromLegacyStringWithCode(rendered, "&"),
-            false,
+      const imageAttachments = (message.attachments ?? []).filter((attachment) =>
+        attachment.content_type?.toLowerCase().startsWith("image/") ||
+        /\.(png|jpe?g|gif|webp|bmp)$/i.test(attachment.filename),
+      );
+      if (rendered.trim() || imageAttachments.length) {
+        const attachmentLabels = imageAttachments.map((attachment) =>
+          `[${minecraftSafe(attachment.filename)}]`,
+        ).join(" ");
+        const consoleText = message.content.trim()
+          ? `${attachmentLabels ? `${attachmentLabels} ` : ""}${message.content.trim()}`
+          : attachmentLabels;
+        logging.log("info", consoleSafe(consoleText));
+        const component = TextComponent.text("");
+        if (imageAttachments.length) {
+          imageAttachments.forEach((attachment, index) => {
+            if (index > 0) component.addChild(TextComponent.text(" "));
+            const label = TextComponent.text(`[${attachment.filename}]`);
+            label.underlined(true);
+            label.clickOpenUrl(attachment.url);
+            component.addChild(label);
+          });
+        }
+        if (message.content.trim()) {
+          if (imageAttachments.length) component.addChild(TextComponent.text(" "));
+          component.addChild(
+            TextComponent.fromLegacyStringWithCode(
+              rendered,
+              "&",
+            ),
           );
+        }
+        for (const player of server.getAllPlayers()) {
+          player.sendSystemMessage(component, false);
           if (
             replyPlayer &&
             player.getName().toLowerCase() === replyPlayer.toLowerCase()
