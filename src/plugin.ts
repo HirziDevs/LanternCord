@@ -143,12 +143,13 @@ async function dispatchMessage(
   values: Record<string, string>,
   selectedConfig = config,
   targets = selectedConfig?.channelIds ?? [],
+  replyToMessageId?: string,
 ): Promise<void> {
   if (!selectedConfig?.botToken) return;
   const message: EventMessageConfig = selectedConfig.messages[name];
   if (!message.enabled) return;
   for (const channelId of targets) {
-    await sendToChannel(channelId, name, message, values, selectedConfig);
+    await sendToChannel(channelId, name, message, values, selectedConfig, replyToMessageId);
   }
 }
 
@@ -158,6 +159,7 @@ async function sendToChannel(
   message: EventMessageConfig,
   values: Record<string, string>,
   selectedConfig: Config,
+  replyToMessageId?: string,
 ): Promise<void> {
   if (name === "minecraft-to-discord" && selectedConfig.useWebhook) {
     try {
@@ -179,12 +181,12 @@ async function sendToChannel(
     if (message.container) {
       const container = renderContainer(message.container, (template) => format(template, values));
       if (!container) return;
-      status = await sendContainer(selectedConfig.botToken, channelId, container);
+      status = await sendContainer(selectedConfig.botToken, channelId, container, replyToMessageId);
     } else {
       const content = format(message.content, values);
       const embed = renderEmbed(message.embed, values);
       if (!content.trim() && !embed) return;
-      status = await sendMessage(selectedConfig.botToken, channelId, content, embed);
+      status = await sendMessage(selectedConfig.botToken, channelId, content, embed, replyToMessageId);
     }
     if (status < 200 || status >= 300) {
       logging.log("warn", `Discord bot returned HTTP ${status}`);
@@ -274,7 +276,13 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       if (command === "!players") {
         if (selectedConfig.messages.players.enabled) {
           if (allow(`players:${channelId}`, PLAYERS_COOLDOWN_SECONDS)) {
-            await dispatchMessage("players", { ...serverValues(server), players: playerList(server) }, selectedConfig, [channelId]);
+            await dispatchMessage(
+              "players",
+              { ...serverValues(server), players: playerList(server) },
+              selectedConfig,
+              [channelId],
+              message.id,
+            );
           }
           continue;
         }

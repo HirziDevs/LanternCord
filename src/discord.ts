@@ -168,6 +168,7 @@ export async function sendMessage(
   channelId: string,
   content: string,
   embed?: DiscordEmbed,
+  replyToMessageId?: string,
 ): Promise<number> {
   const normalizedEmbed = embed ? normalizeEmbed(embed) : undefined;
   const normalizedContent = truncate(content, 2000);
@@ -189,18 +190,38 @@ export async function sendMessage(
     allowed_mentions: { parse: [] },
   };
   if (hasEmbedContent) payload.embeds = [normalizedEmbed];
+  if (replyToMessageId) {
+    payload.message_reference = {
+      message_id: replyToMessageId,
+      channel_id: channelId,
+      fail_if_not_exists: false,
+    };
+  }
   const messagePath = `/channels/${encodeURIComponent(channelId)}/messages`;
   const result = await request(token, "post", messagePath, payload);
   return result.status;
 }
 
-export async function sendContainer(token: string, channelId: string, container: object): Promise<number> {
+export async function sendContainer(
+  token: string,
+  channelId: string,
+  container: object,
+  replyToMessageId?: string,
+): Promise<number> {
   const path = `/channels/${encodeURIComponent(channelId)}/messages`;
-  const result = await request(token, "post", path, {
+  const payload: Record<string, unknown> = {
     flags: 1 << 15, // IS_COMPONENTS_V2
     components: [container],
     allowed_mentions: { parse: [] },
-  });
+  };
+  if (replyToMessageId) {
+    payload.message_reference = {
+      message_id: replyToMessageId,
+      channel_id: channelId,
+      fail_if_not_exists: false,
+    };
+  }
+  const result = await request(token, "post", path, payload);
   return result.status;
 }
 
