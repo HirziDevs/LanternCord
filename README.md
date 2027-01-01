@@ -220,7 +220,10 @@ Each entry in `components` is `text` (with an optional `thumbnail`), `image` (a 
 | `minecraft-to-discord` | `{player}`, `{uuid}`, `{avatar_url}`, `{message}`, `{online}`, `{max}` |
 | `death` | `{player}`, `{uuid}`, `{avatar_url}`, `{death_message}`, `{online}`, `{max}` |
 | `advancement` | `{player}`, `{uuid}`, `{avatar_url}`, `{advancement}`, `{advancement_id}`, `{advancement_icon}`, `{online}`, `{max}` |
-| `discord-to-minecraft` | `{username}`, `{nickname}`, `{message}`, `{online}`, `{max}` |
+| `discord-to-minecraft` | `{username}`, `{nickname}`, `{reply_player}`, `{reply_player_text}`, `{message}`, `{online}`, `{max}` |
 | `players` | `{players}`, `{online}`, `{max}` |
 
 Unknown placeholders stay as written. `discord-to-minecraft` supports `&` color codes and text only.
+
+When replying to a Minecraft webhook message, set `reply-format` under `discord-to-minecraft`
+to customize the reply text. `{reply_player}` is optional; if omitted, the player name is appended.

@@ -96,6 +96,7 @@ export interface EventMessageConfig {
   content: string;
   embed?: EmbedConfig;
   container?: ContainerConfig;
+  replyFormat?: string;
 }
 
 export type MessagesConfig = Record<MessageEventName, EventMessageConfig>;
@@ -168,7 +169,8 @@ const DEFAULT_MESSAGES: MessagesConfig = {
   },
   "discord-to-minecraft": {
     enabled: true,
-    content: "&8[&9Discord&8] &f{nickname}: &7{message}",
+    content: "&8[&9Discord&8] &f{nickname}{reply_player}: &7{message}",
+    replyFormat: " replying to ",
   },
   players: {
     enabled: true,
@@ -210,6 +212,7 @@ const DEFAULT_MESSAGES_YAML = `# ===============================================
 #                        advancement
 #   {username}           Discord username (discord-to-minecraft)
 #   {nickname}           Discord display name (discord-to-minecraft)
+#   {reply_player}       Minecraft player being replied to
 #   {role}               Highest role, or "Member" (discord-to-minecraft)
 #   {channel} {guild}    Channel and server name (discord-to-minecraft)
 #   {players}            List of online players (players)
@@ -298,11 +301,13 @@ advancement:
     color: "#f1c40f"
 
 # Discord chat shown in-game. Text only, no embed.
-# Placeholders: {guild} {channel} {username} {nickname} {message}
+# Placeholders: {guild} {channel} {username} {nickname} {reply_player} {message}
+# reply-format: custom text for replies; {reply_player} is optional
 # Color codes use &, for example &9 (blue), &7 (gray), &f (white).
 discord-to-minecraft:
   enabled: true
-  content: "&8[&9Discord&8] &f{nickname}: &7{message}"
+  reply-format: " &freplying to &e{reply_player}"
+  content: "&8[&9Discord&8] &e{nickname}{reply_player}&f: &7{message}"
 
 # Reply to !players typed in the Discord channel.
 # Placeholders: {players} {online} {max}
@@ -488,11 +493,21 @@ function parseMessages(value: unknown): MessagesConfig {
     const enabled = entry.enabled ?? defaults.enabled;
     if (typeof enabled !== "boolean") throw new Error(`${label}.enabled must be a boolean`);
     let content = stringField(entry, "content", defaults.content, label);
+    const replyFormat = name === "discord-to-minecraft"
+      ? stringField(
+          entry,
+          "reply-format",
+          typeof entry["reply_format"] === "string"
+            ? entry["reply_format"]
+            : defaults.replyFormat ?? "",
+          label,
+        )
+      : undefined;
     let embed: EmbedConfig | undefined;
     const container = parseContainer(entry.container, `${label}.container`);
     if (container) {
       // A container replaces both content and embed.
-      messages[name] = { enabled, content: "", container };
+      messages[name] = { enabled, content: "", container, replyFormat };
       continue;
     }
     if (entry.embed === undefined && defaults.embed) {
@@ -507,7 +522,9 @@ function parseMessages(value: unknown): MessagesConfig {
     } else {
       embed = parseEmbed(entry.embed, `${label}.embed`);
     }
-    messages[name] = embed === undefined ? { enabled, content } : { enabled, content, embed };
+    messages[name] = embed === undefined
+      ? { enabled, content, replyFormat }
+      : { enabled, content, embed, replyFormat };
   }
   return messages;
 }

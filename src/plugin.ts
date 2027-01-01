@@ -15,7 +15,7 @@ import { Config, EmbedConfig, EventMessageConfig, MessageEventName, loadConfig }
 import { renderContainer } from "./container";
 import { advancementIcon } from "./icons";
 import { SAMPLE_TICKS, offlineTopic, startTopic, tickTopic } from "./topic";
-import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace, highestRole } from "./discord";
+import { DiscordEmbed, DiscordMessage, ensureWebhook, getMessage, getMessages, sendAsUser, sendContainer, sendMessage, latestRelease, channelPlace, highestRole } from "./discord";
 
 const ESCAPE_MARKDOWN = new Set(["player", "message", "death_message", "username", "nickname"]);
 
@@ -26,6 +26,7 @@ let topicTask: number | undefined;
 let pollPromise: Promise<void> | undefined;
 interface ChannelState { lastId?: string; loaded: boolean; error?: string }
 const channels = new Map<string, ChannelState>();
+const webhookPlayerNames = new Map<string, string>();
 
 function escapeDiscordMarkdown(value: string): string {
   return value.replace(/([\\*~`|>\[\]()])/g, "\\$1");
@@ -217,6 +218,44 @@ function sanitizeDiscordName(name: string): string {
   return name.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, 32);
 }
 
+function stripDiscordMarkdownName(name: string): string {
+  return sanitizeDiscordName(name)
+    .replace(/\*\*|\*|~~|__|_|`/g, "")
+    .trim();
+}
+
+function minecraftPlayerFromDiscordMessage(message: DiscordMessage | undefined): string {
+  if (!message) return "";
+
+  if (!message.author.bot && !message.webhook_id) return "";
+
+  const embedName = message.embeds?.[0]?.author?.name;
+  if (embedName) return stripDiscordMarkdownName(embedName);
+
+  const content = message.content.trim();
+  const separator = content.indexOf(": ");
+  if (separator > 0) {
+    return stripDiscordMarkdownName(content.slice(0, separator));
+  }
+  return "";
+}
+
+function replyTargetFromDiscordMessage(message: DiscordMessage | undefined): string {
+  if (!message) return "";
+
+  const minecraftPlayer = minecraftPlayerFromDiscordMessage(message);
+  if (minecraftPlayer) return minecraftPlayer;
+
+  if (!message.author.bot && !message.webhook_id) {
+    return sanitizeDiscordName(
+      message.member?.nick ||
+      message.author.global_name ||
+      message.author.username,
+    );
+  }
+  return "";
+}
+
 function validMessage(message: DiscordMessage): boolean {
   return Boolean(
     message &&
@@ -261,16 +300,45 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
       if (!active || config !== selectedConfig) return;
       if (state.lastId !== undefined && BigInt(message.id) <= BigInt(state.lastId)) continue;
       state.lastId = message.id;
+      if (message.webhook_id || message.author.bot) {
+        webhookPlayerNames.set(
+          message.id,
+          minecraftPlayerFromDiscordMessage(message) ||
+          stripDiscordMarkdownName(message.author.username),
+        );
+      } else {
+        webhookPlayerNames.set(
+          message.id,
+          stripDiscordMarkdownName(message.member?.nick || message.author.global_name || message.author.username),
+        );
+      }
       if (message.author.bot || message.webhook_id || !message.content.trim()) continue;
 
       const username = sanitizeDiscordName(message.author.username);
       const nickname = sanitizeDiscordName(message.member?.nick || message.author.global_name || username);
       const content = message.content.replace(/[\u0000-\u001f\u007f]/g, " ").trim();
+      const referencedMessage = message.referenced_message;
+      const referencedMessageId = referencedMessage?.id ?? message.message_reference?.message_id;
+      let replyPlayer =
+        replyTargetFromDiscordMessage(referencedMessage) ||
+        (referencedMessageId ? webhookPlayerNames.get(referencedMessageId) ?? "" : "");
+      if (!replyPlayer && referencedMessageId) {
+        try {
+          const targetMessage = await getMessage(selectedConfig.botToken, channelId, referencedMessageId);
+          replyPlayer = replyTargetFromDiscordMessage(targetMessage);
+          if (replyPlayer) {
+            webhookPlayerNames.set(referencedMessageId, replyPlayer);
+          }
+        } catch (e) {
+          logging.log("debug", `Could not resolve replied-to Discord message: ${String(e)}`);
+        }
+      }
       const values = {
         ...serverValues(server),
         message: content,
         username,
         nickname,
+        reply_player: replyPlayer,
       };
       const command = content.toLowerCase();
       if (command === "!players") {
@@ -307,6 +375,12 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
         }
       }
       // Not format(): Discord Markdown escaping does not belong in-game.
+      const replyFormat = eventMessage.replyFormat ?? " replying to ";
+      const replyPlayerText = replyPlayer
+        ? replyFormat.includes("{reply_player}")
+          ? replyFormat.replace(/\{reply_player\}/gi, minecraftSafe(replyPlayer))
+          : `${replyFormat}${minecraftSafe(replyPlayer)}`
+        : "";
       const inGame: Record<string, string> = {
         ...values,
         channel: minecraftSafe(place.channel),
@@ -315,6 +389,8 @@ async function pollChannel(server: Server, selectedConfig: Config, channelId: st
         message: minecraftSafe(content),
         username: minecraftSafe(username),
         nickname: minecraftSafe(nickname),
+        reply_player: replyPlayerText,
+        reply_player_text: replyPlayerText,
       };
       const rendered = eventMessage.content.replace(/\{([a-z_]+)\}/gi, (all, key: string) =>
         Object.prototype.hasOwnProperty.call(inGame, key) ? inGame[key] : all);

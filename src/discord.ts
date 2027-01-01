@@ -94,6 +94,9 @@ export interface DiscordMessage {
   author: { id: string; username: string; global_name?: string | null; bot?: boolean };
   member?: { nick?: string | null } | null;
   webhook_id?: string;
+  embeds?: Array<{ author?: { name?: string } }>;
+  referenced_message?: DiscordMessage | null;
+  message_reference?: { message_id?: string } | null;
 }
 
 export interface DiscordEmbed {
@@ -242,6 +245,20 @@ export async function getMessages(
   const messages: unknown = JSON.parse(result.body);
   if (!Array.isArray(messages)) throw new Error("Discord returned an invalid messages response");
   return messages as DiscordMessage[];
+}
+
+export async function getMessage(
+  token: string,
+  channelId: string,
+  messageId: string,
+): Promise<DiscordMessage | undefined> {
+  const messagePath = `/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}`;
+  const result = await request(token, "get", messagePath);
+  if (result.status === 404) return undefined;
+  if (result.status < 200 || result.status >= 300) {
+    throw new Error(`Discord API returned HTTP ${result.status}`);
+  }
+  return JSON.parse(result.body) as DiscordMessage;
 }
 
 const webhooks = new Map<string, string>();
