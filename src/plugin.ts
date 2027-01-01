@@ -106,7 +106,10 @@ function renderEmbed(
 function playerList(server: Server): string {
   const names = server.getAllPlayers().map((player) => escapeDiscordMarkdown(player.getName()));
   if (!names.length) return "No players online.";
-  return names.sort((left, right) => left.localeCompare(right)).join("\n");
+  return names
+    .sort((left, right) => left.localeCompare(right))
+    .map((name, index) => `${index + 1}. ${name}`)
+    .join("\n");
 }
 
 function minecraftSafe(value: string): string {
